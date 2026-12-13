@@ -19,6 +19,15 @@ extern "C" {
  */
 bool picotts_set_language(const char *language);
 
+/**
+ * Tells whether a language is built in, without changing the selected voice
+ * and without logging an error if it is not.
+ *
+ * @param language Language code, e.g. "en-US" or "it-IT".
+ * @returns True if the language is built in, false otherwise.
+ */
+bool picotts_has_language(const char *language);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,0 +1,245 @@
+#ifndef OUTLOOK_GUARDIAN_LOGIC_H_
+#define OUTLOOK_GUARDIAN_LOGIC_H_
+
+// Pure functions of the Outlook Guardian firmware (outlook_guardian.cpp).
+//
+// Nothing here depends on Arduino, ESP-IDF or SensESP, so the header is unit
+// tested on the host: pio test -e native -f native/test_outlook_guardian
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace outlook_guardian {
+
+// Severity of an alarm, in increasing order: comparisons are meaningful.
+enum class Severity { kNone, kAlert, kWarn, kAlarm, kEmergency };
+
+///////////////////////////////////////////////////////////////////////////////
+// Signal K
+
+// The severity of a Signal K notification `state`. kNone for "normal",
+// "nominal", an empty string (null value) or anything unknown: all of these
+// clear the alarm.
+inline Severity signalk_state_severity(const std::string& state) {
+  if (state == "alert") {
+    return Severity::kAlert;
+  }
+  if (state == "warn") {
+    return Severity::kWarn;
+  }
+  if (state == "alarm") {
+    return Severity::kAlarm;
+  }
+  if (state == "emergency") {
+    return Severity::kEmergency;
+  }
+  return Severity::kNone;
+}
+
+// Whether the text matches the pattern, in which `*` stands for any run of
+// characters, including none. Linear-time greedy matching with a single
+// backtracking point, which is exact for patterns with `*` only.
+inline bool glob_match(const char* pattern, const char* text) {
+  const char* star = nullptr;
+  const char* retry = nullptr;
+  while (*text != '\0') {
+    if (*pattern == '*') {
+      star = pattern++;
+      retry = text;
+    } else if (*pattern == *text) {
+      pattern++;
+      text++;
+    } else if (star != nullptr) {
+      pattern = star + 1;
+      text = ++retry;
+    } else {
+      return false;
+    }
+  }
+  while (*pattern == '*') {
+    pattern++;
+  }
+  return *pattern == '\0';
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// NMEA 2000 alerts (PGN 126983 Alert, PGN 126985 Alert Text)
+
+// Alert Type field
+constexpr uint8_t kN2kAlertTypeEmergency = 1;
+constexpr uint8_t kN2kAlertTypeAlarm = 2;
+constexpr uint8_t kN2kAlertTypeWarning = 5;
+constexpr uint8_t kN2kAlertTypeCaution = 8;
+// Alert Category field
+constexpr uint8_t kN2kAlertCategoryNavigational = 0;
+constexpr uint8_t kN2kAlertCategoryTechnical = 1;
+// Alert State field of PGN 126983
+constexpr uint8_t kN2kAlertStateDisabled = 0;
+constexpr uint8_t kN2kAlertStateNormal = 1;
+constexpr uint8_t kN2kAlertStateActive = 2;
+constexpr uint8_t kN2kAlertStateSilenced = 3;
+constexpr uint8_t kN2kAlertStateAcknowledged = 4;
+constexpr uint8_t kN2kAlertStateAwaitingAcknowledge = 5;
+
+inline Severity n2k_alert_severity(uint8_t type) {
+  switch (type) {
+    case kN2kAlertTypeEmergency:
+      return Severity::kEmergency;
+    case kN2kAlertTypeAlarm:
+      return Severity::kAlarm;
+    case kN2kAlertTypeWarning:
+      return Severity::kWarn;
+    default:
+      return Severity::kAlert;
+  }
+}
+
+// Whether an alert in this state is raised. Disabled and Normal clear it.
+inline bool n2k_alert_state_raised(uint8_t state) {
+  return state != kN2kAlertStateDisabled && state != kN2kAlertStateNormal;
+}
+
+// The key that identifies an alert across its PGN 126983 and 126985
+// messages. The alert type and category are deliberately left out: they are
+// attributes of the alert, not part of its identity, and an alert escalated
+// from warning to alarm must stay the same alarm rather than leave a stale
+// copy of itself behind.
+inline std::string n2k_alert_key(uint8_t system, uint8_t subsystem,
+                                 uint16_t id, uint64_t source_name,
+                                 uint8_t instance, uint8_t source_index,
+                                 uint8_t occurrence) {
+  char key[64];
+  snprintf(key, sizeof(key), "n2k:%u/%u/%u/%016llx/%u/%u/%u", system,
+           subsystem, id, static_cast<unsigned long long>(source_name),
+           instance, source_index, occurrence);
+  return key;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// Display
+
+// Convert UTF-8 to code page 437, the character set of the display font.
+// Control characters become spaces. Latin-1 letters the font lacks lose
+// their accent, and any other non-ASCII character becomes '?'.
+inline std::string utf8_to_cp437(const std::string& text) {
+  // Latin-1 code points from U+00A0 on, in pairs with their replacement.
+  static const uint8_t kLatin1[][2] = {
+      {0xa1, 0xad}, {0xb0, 0xf8}, {0xbf, 0xa8}, {0xc0, 'A'},  {0xc1, 'A'},
+      {0xc2, 'A'},  {0xc4, 0x8e}, {0xc7, 0x80}, {0xc8, 'E'},  {0xc9, 0x90},
+      {0xca, 'E'},  {0xcb, 'E'},  {0xcc, 'I'},  {0xcd, 'I'},  {0xce, 'I'},
+      {0xcf, 'I'},  {0xd1, 0xa5}, {0xd2, 'O'},  {0xd3, 'O'},  {0xd4, 'O'},
+      {0xd6, 0x99}, {0xd9, 'U'},  {0xda, 'U'},  {0xdb, 'U'},  {0xdc, 0x9a},
+      {0xdf, 0xe1}, {0xe0, 0x85}, {0xe1, 0xa0}, {0xe2, 0x83}, {0xe4, 0x84},
+      {0xe7, 0x87}, {0xe8, 0x8a}, {0xe9, 0x82}, {0xea, 0x88}, {0xeb, 0x89},
+      {0xec, 0x8d}, {0xed, 0xa1}, {0xee, 0x8c}, {0xef, 0x8b}, {0xf1, 0xa4},
+      {0xf2, 0x95}, {0xf3, 0xa2}, {0xf4, 0x93}, {0xf6, 0x94}, {0xf9, 0x97},
+      {0xfa, 0xa3}, {0xfb, 0x96}, {0xfc, 0x81},
+  };
+  std::string converted;
+  converted.reserve(text.size());
+  for (size_t i = 0; i < text.size(); i++) {
+    const uint8_t byte = static_cast<uint8_t>(text[i]);
+    if (byte < 0x80) {
+      converted += static_cast<char>(byte < ' ' || byte == 0x7f ? ' ' : byte);
+      continue;
+    }
+    if ((byte & 0xc0) == 0x80) {
+      continue;  // Continuation byte of a character already handled
+    }
+    char replacement = '?';
+    if ((byte == 0xc2 || byte == 0xc3) && i + 1 < text.size()) {
+      const uint8_t code = static_cast<uint8_t>(
+          ((byte & 0x03) << 6) | (static_cast<uint8_t>(text[i + 1]) & 0x3f));
+      for (const auto& pair : kLatin1) {
+        if (pair[0] == code) {
+          replacement = static_cast<char>(pair[1]);
+        }
+      }
+    }
+    converted += replacement;
+  }
+  return converted;
+}
+
+// Split the text into at most `max_lines` lines of at most `columns`
+// characters, breaking at spaces. A word longer than a line is cut.
+inline std::vector<std::string> wrap_lines(const std::string& text,
+                                           size_t columns, size_t max_lines) {
+  std::vector<std::string> lines;
+  if (columns == 0) {
+    return lines;
+  }
+  size_t start = 0;
+  while (lines.size() < max_lines && start < text.size()) {
+    while (start < text.size() && text[start] == ' ') {
+      start++;
+    }
+    if (start >= text.size()) {
+      break;
+    }
+    size_t end = start + columns;
+    if (end >= text.size()) {
+      end = text.size();
+    } else if (text[end] != ' ') {
+      // Break at the last space, unless the word fills the whole line.
+      const size_t space = text.rfind(' ', end);
+      if (space != std::string::npos && space > start) {
+        end = space;
+      }
+    }
+    lines.push_back(text.substr(start, end - start));
+    start = end;
+  }
+  return lines;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// Scheduling of the spoken announcements
+
+// What the scheduler needs to know about an alarm that is due to be spoken.
+struct SpeechCandidate {
+  Severity severity;
+  bool spoken;           // Spoken at least once since it was raised/changed
+  uint32_t spoken_at_ms;  // When it was last spoken, if `spoken`
+};
+
+// Whether `a` is to be spoken before `b`: the more severe first; among
+// equals, one never spoken first, then the one that has waited the longest.
+// The ages are computed with unsigned arithmetic and so survive the 49.7-day
+// wrap of millis().
+inline bool speaks_before(const SpeechCandidate& a, const SpeechCandidate& b,
+                          uint32_t now_ms) {
+  if (a.severity != b.severity) {
+    return a.severity > b.severity;
+  }
+  if (a.spoken != b.spoken) {
+    return !a.spoken;
+  }
+  if (!a.spoken) {
+    return false;  // Both new: keep the first
+  }
+  return now_ms - a.spoken_at_ms > now_ms - b.spoken_at_ms;
+}
+
+// Whether an alarm is due to be spoken: it never was, or it was more than
+// the repeat interval ago. A zero interval speaks each alarm once.
+inline bool speech_due(bool spoken, uint32_t spoken_at_ms,
+                       uint32_t repeat_interval_ms, uint32_t now_ms) {
+  return !spoken ||
+         (repeat_interval_ms > 0 && now_ms - spoken_at_ms > repeat_interval_ms);
+}
+
+// Upper-case the first character of a sentence, if it is an ASCII letter.
+inline std::string capitalize(std::string text) {
+  if (!text.empty() && text[0] >= 'a' && text[0] <= 'z') {
+    text[0] = static_cast<char>(text[0] - 'a' + 'A');
+  }
+  return text;
+}
+
+}  // namespace outlook_guardian
+
+#endif  // OUTLOOK_GUARDIAN_LOGIC_H_

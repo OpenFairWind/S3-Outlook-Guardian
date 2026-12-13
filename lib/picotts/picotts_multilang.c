@@ -75,6 +75,18 @@ static const struct {
 const char (*picotts_ta_selected)[] = NULL;
 const char (*picotts_sg_selected)[] = NULL;
 
+bool picotts_has_language(const char *language)
+{
+  for (unsigned i = 0; i < sizeof(voices) / sizeof(voices[0]); ++i)
+  {
+    if (strcmp(voices[i].language, language) == 0)
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool picotts_set_language(const char *language)
 {
   for (unsigned i = 0; i < sizeof(voices) / sizeof(voices[0]); ++i)
