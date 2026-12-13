@@ -7,6 +7,25 @@ nav_order: 10
 
 # Step 1: Assemble the hardware
 
+The Outlook Guardian is assembled from inexpensive, widely available modules around an ESP32-S3 development board. This page specifies every part and every connection, so that the device can be reproduced exactly, and explains the electrical choices — in particular those imposed by the harsh supply of a vessel. A single-board alternative in the HALMET form factor is documented in [`hardware/outlook_guardian`](https://github.com/OpenFairWind/S3-Outlook-Guardian/tree/main/hardware/outlook_guardian).
+
+## Block diagram
+
+```mermaid
+flowchart LR
+  BAT["Boat supply<br/>9–32 V"] --> PROT["Fuse · reverse-polarity diode ·<br/>TVS · bulk capacitor"] --> DCDC["Buck converter<br/>5 V, ≥ 2 A"]
+  DCDC -- "5 V" --> MCU["ESP32-S3-DevKitC-1<br/>N16R8"]
+  DCDC -- "5 V" --> AMP["MAX98357A<br/>class-D amplifier"]
+  MCU -- "3.3 V" --> CAN["SN65HVD230<br/>CAN transceiver"]
+  MCU -- "3.3 V" --> OLED["SSD1306<br/>OLED (optional)"]
+  MCU -- "I2S: LRC 4 · BCLK 5 · DIN 6" --> AMP --> SPK(("Speaker<br/>4–8 Ω"))
+  MCU <-->|"TWAI: TX 17 · RX 18"| CAN
+  CAN <-->|"CAN-H / CAN-L"| N2K[["NMEA 2000<br/>backbone"]]
+  MCU -- "I2C: SDA 8 · SCL 9" --> OLED
+  BTN["Acknowledge (15)<br/>Snooze (16)"] --> MCU
+  MCU -- "GPIO 48" --> LED(("RGB LED"))
+```
+
 Do all the wiring with the board **unpowered**: USB cable unplugged and no boat supply connected.
 
 This page lists every part and every connection, so that the device can be rebuilt exactly. The amplifier and the speaker are needed for the device to speak; the CAN transceiver and the display are optional, and the firmware runs without them.

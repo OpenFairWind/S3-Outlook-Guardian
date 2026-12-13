@@ -1,0 +1,256 @@
+---
+layout: default
+title: System architecture
+parent: Outlook Guardian
+nav_order: 45
+---
+
+# System architecture
+{: .no_toc }
+
+This page describes the Outlook Guardian firmware as a system: how it is layered, how an alarm is represented and how it evolves, how competing alarms are scheduled for speech, how work is divided between execution contexts, what resources it consumes, and how it behaves when parts of it fail. It is written for readers who want to review, maintain or extend the design; operating instructions are in the [step-by-step guide](index#reading-guide).
+
+1. TOC
+{:toc}
+
+## 1. Layered structure
+
+The firmware follows a strict layering in which each layer depends only on the ones below it. The application layer contains all domain knowledge — what an alarm is and how the crew is to be informed — while the lower layers are reusable and domain-agnostic.
+
+```mermaid
+flowchart TB
+  subgraph L4["Application — examples/outlook_guardian.cpp"]
+    direction LR
+    CFG["GuardianConfig<br/>SourcesConfig"]
+    ALM["Alarm table<br/>and scheduler"]
+    SKH["Signal K<br/>adapter"]
+    NKH["NMEA 2000<br/>adapter"]
+    PRES["LED / OLED<br/>presenters"]
+  end
+  subgraph L3["Pure logic — examples/outlook_guardian_logic.h"]
+    LOGIC["glob matching · severity maps · alert identity ·<br/>speech ordering · UTF-8→CP437 · word wrap"]
+  end
+  subgraph L2["Framework and drivers"]
+    direction LR
+    SENS["SensESP<br/>(WiFi, WebSocket, web UI,<br/>configuration, event loop)"]
+    PTTS["PicoTTS<br/>(queued speech)"]
+    MAX["MAX98357A<br/>(I2S output)"]
+    N2KL["NMEA2000 +<br/>TWAI driver"]
+    GFX["Adafruit<br/>SSD1306/GFX"]
+  end
+  subgraph L1["Hardware — ESP32-S3-WROOM-1 N16R8"]
+    HW["Wi-Fi · TWAI (CAN) · I2S · I2C · GPIO · RMT LED · 8 MB PSRAM · 16 MB flash"]
+  end
+  L4 --> L3
+  L4 --> L2
+  L2 --> L1
+```
+
+The **pure-logic layer** deserves a note. Every decision that can be expressed without hardware — whether a notification path matches a subscription pattern, which of two alarms is spoken first, how an NMEA 2000 alert is identified, how a message is laid out on a 21-column display — is isolated in a header that depends only on the C++ standard library. This makes the most error-prone part of the firmware verifiable on a development host, without a device, as part of the ordinary test suite (see [§9](#9-verification)).
+
+## 2. The alarm model
+
+### 2.1 Normalisation
+
+Both input adapters translate their protocol into the same record, keyed by a source-specific identifier: the Signal K path (e.g. `notifications.propulsion.port.temperature`) or a synthetic NMEA 2000 key (`n2k:<system>/<subsystem>/<id>/<source NAME>/<instance>/<index>/<occurrence>`).
+
+| Field | Meaning |
+|-------|---------|
+| `severity` | One of *alert*, *warning*, *alarm*, *emergency*, totally ordered |
+| `message` | The sentence to speak and display |
+| `audible` | Whether the source wants the alarm to sound (Signal K `method` contains `sound`; NMEA 2000 state is not *Silenced*) |
+| `remote_acknowledged` | Acknowledged elsewhere on the network |
+| `acknowledged`, `snoozed`, `snoozed_at_ms` | Local operator actions |
+| `spoken`, `spoken_at_ms` | Speech history, used by the scheduler |
+| `method`, `method_before_snooze` | Signal K only: the indication method, kept so that a snooze can be undone |
+
+The table holds at most 32 alarms. When it is full, a new alarm displaces the least severe entry, provided that entry is strictly less severe; a flood of low-priority alerts therefore cannot lock an emergency out.
+
+### 2.2 Life-cycle
+
+An alarm is a small state machine driven by three kinds of event: updates from its source, operator actions and the passage of time.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Pending : raised by source
+  Pending --> Acknowledged : Acknowledge button<br/>or remote acknowledgement
+  Pending --> Snoozed : Snooze button
+  Snoozed --> Pending : snooze time elapsed
+  Snoozed --> Acknowledged : Acknowledge button
+  Acknowledged --> Pending : severity or message changed
+  Snoozed --> Pending : severity or message changed
+  Pending --> Pending : severity or message changed<br/>(announced afresh)
+  Pending --> [*] : cleared by source
+  Acknowledged --> [*] : cleared by source
+  Snoozed --> [*] : cleared by source
+```
+
+Two invariants govern the diagram:
+
+1. **A change is a new alarm.** If the severity or the message of an alarm changes — a warning escalates to an alarm, or a level crosses a second threshold — every operator action taken on the earlier version is discarded and the alarm is announced again. Acknowledging a condition is not consent to ignore its deterioration.
+2. **Only the source clears.** Neither button removes an alarm. The LED stays lit, steadily, for as long as the condition exists, so that an acknowledged hazard remains visible.
+
+Only alarms in the *Pending* state that are also `audible` are eligible for speech. The LED blinks while at least one alarm is *Pending* and is steady otherwise.
+
+## 3. Arbitration between sources
+
+A Signal K server connected to the NMEA 2000 backbone already converts NMEA 2000 alerts into Signal K notifications. Listening to both sources at once would therefore announce most alarms twice. The firmware instead treats the two sources as primary and standby:
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> NMEA2000
+  NMEA2000 : NMEA 2000 is authoritative
+  NMEA2000 : (Signal K alarms dropped)
+  SignalK : Signal K is authoritative
+  SignalK : (NMEA 2000 alerts ignored and dropped)
+  NMEA2000 --> SignalK : WebSocket connected
+  SignalK --> NMEA2000 : WebSocket lost
+```
+
+When the authority changes, the alarms of the other source are discarded, because they are no longer being kept up to date; the new source re-asserts whatever is still active (Signal K re-sends the current notification values on subscription, NMEA 2000 equipment re-broadcasts active alerts). The cost of this design is a possible double announcement during the few seconds between power-up and the first Signal K connection; its benefit is that a WiFi outage, a server crash or a missing server degrades the device to bus-level operation instead of silencing it.
+
+## 4. Correlating NMEA 2000 alert messages
+
+NMEA 2000 describes an alert in two independent messages: **PGN 126983 *Alert*** carries the type, category and state; **PGN 126985 *Alert Text*** carries the human-readable description and location. They share an identifying header but may arrive in either order, and the text may be absent.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Bus as NMEA 2000 bus
+  participant Adp as N2K adapter
+  participant Tab as Alarm table
+  Bus->>Adp: PGN 126985 Alert Text (id 12, "Low oil pressure", "Engine room")
+  Note over Adp: text stored, alert not yet raised
+  Bus->>Adp: PGN 126983 Alert (id 12, Warning, Technical, Active)
+  Adp->>Tab: raise "Technical warning. Low oil pressure. Engine room."
+  Bus->>Adp: PGN 126983 Alert (id 12, state Normal)
+  Adp->>Tab: clear
+```
+
+The adapter keeps a correlation table indexed by the alert identity — system, sub-system, alert ID, source NAME, data-source instance and index, and occurrence number. The **alert type and category are deliberately excluded** from the identity: they are attributes that the source may change, and an alert that escalates from *warning* to *alarm* must remain the same alarm instead of leaving a stale copy of its earlier self behind.
+
+An alert is raised as soon as its text is known, or after a grace period of 2 s without text, in which case its number is spoken instead of a description. A text that arrives later changes the message and, by invariant 1, triggers a fresh announcement. A text whose *Alert* never arrives — for example after the alert has already been cleared — is an orphan; orphans are dropped after 30 s and are the first to give way when the correlation table (32 entries) is full.
+
+## 5. Feedback to Signal K
+
+Signal K does not define a dedicated acknowledgement message. By convention, displays signal that an alarm has been handled by rewriting its `method` field, which every other subscriber then observes. The Outlook Guardian participates in this convention in both directions.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor Crew
+  participant OG as Outlook Guardian
+  participant SK as Signal K server
+  participant MFD as Other displays
+  SK->>OG: delta notifications.bilge {state: alarm, method: [visual, sound]}
+  OG->>Crew: "Bilge water level high" (repeated)
+  Crew->>OG: Snooze
+  OG->>SK: PUT notifications.bilge.method = ["visual"]
+  SK-->>OG: delta … method: [visual]   (now silent everywhere)
+  SK-->>MFD: delta … method: [visual]
+  Note over OG: snooze time elapses
+  OG->>SK: PUT notifications.bilge.method = [visual, sound]  (restored)
+  SK-->>OG: delta … method: [visual, sound]
+  OG->>Crew: "Bilge water level high"
+  Crew->>OG: Acknowledge
+  OG->>SK: PUT notifications.bilge.method = []
+```
+
+A snooze is a *temporary* change of shared state and must not outlive its purpose. The value of `method` before the snooze is therefore remembered and written back both when the snooze time elapses and when the alarm changes while snoozed — otherwise a deteriorating condition could remain silent on every device on board. On NMEA 2000 the device is a listen-only node; operator actions there are local to the device.
+
+## 6. Speech scheduling
+
+At most one sentence is spoken at a time. Every 100 ms the scheduler selects, among the alarms that are *Pending*, *audible*, non-empty and *due*, the one that ranks first under the following order:
+
+1. **Higher severity first.**
+2. Among equal severities, an alarm **never spoken** precedes one being repeated.
+3. Among repeated alarms of equal severity, the one that has **waited longest** since it was last spoken.
+
+An alarm is *due* if it has never been spoken or if it was last spoken more than the configured repeat interval ago (a zero interval means "speak once").
+
+```mermaid
+flowchart TD
+  A([every 100 ms]) --> B{TTS idle?}
+  B -- no --> Z([wait])
+  B -- yes --> C[collect Pending ∧ audible ∧ due alarms]
+  C --> D{any?}
+  D -- no --> Z
+  D -- yes --> E["pick max by (severity, never-spoken, waiting time)"]
+  E --> F[mark spoken, record time]
+  F --> G[wrap in voice/speed markup and queue to PicoTTS]
+  G --> Z
+```
+
+The order has two intended properties. Within a severity class it is a round-robin, so no alarm of that class is starved. Across classes it is a strict priority, so a persistent emergency *does* pre-empt lower classes indefinitely — the desired behaviour for an annunciator, where a lesser alarm must not interrupt the announcement of a greater one. All time comparisons use unsigned modular arithmetic on `millis()`, so the scheduler remains correct across the counter's wrap after 49.7 days of uptime, a realistic duration on a cruising vessel.
+
+## 7. Concurrency model
+
+The firmware uses two execution contexts and confines all shared mutable state to one of them.
+
+```mermaid
+flowchart LR
+  subgraph Core1["Core 1 — Arduino loop / SensESP event loop"]
+    EV["onRepeat 1 ms: NMEA 2000 ParseMessages"]
+    EV2["onRepeat 100 ms: arbitration → N2K correlation →<br/>scheduler → Wi-Fi fallback → display"]
+    EV3["onRepeat 50 ms: PicoTTS queue"]
+    EV4["WebSocket deltas · button interrupts (debounced)"]
+  end
+  subgraph Core0["Core 0 — PicoTTS task (priority 2)"]
+    SYN["text analysis → signal generation → gain → I2S write"]
+  end
+  EV3 -- "picotts_add(text)" --> SYN
+  SYN -- "volatile flags:<br/>speaking, got_samples, failed" --> EV3
+  SYN -- "DMA" --> I2S[(I2S FIFO)]
+```
+
+The alarm table, the correlation table, the configuration objects and the display are touched exclusively from the event loop, so they need no locking. The synthesis task communicates with the event loop only through the engine's own input queue and a handful of single-word `volatile` flags, each written by one side and read by the other. Synthesis, which is CPU-intensive and blocks on the I2S DMA, therefore never delays the reception of alarms or the response to a button.
+
+## 8. Resource budget
+
+| Resource | Use | Notes |
+|----------|-----|-------|
+| Flash, application | 8.36 MB of a 10 MB partition | Dominated by the six PicoTTS voices (0.9–1.4 MB each) |
+| Flash, configuration | 5.9 MB SPIFFS | Settings of SensESP and of the application |
+| Internal SRAM, static | ≈ 54 KB of 320 KB | As reported by the linker |
+| PSRAM | ≈ 1.1 MB while the engine runs | PicoTTS working memory; the reason the N16R8 variant is required |
+
+```mermaid
+pie showData title 16 MB flash layout (KB)
+  "Bootloader and partition table" : 36
+  "NVS and OTA data" : 28
+  "Application (10 MB)" : 10240
+  "SPIFFS configuration" : 6016
+  "Core dump" : 64
+```
+
+The single application partition is a conscious trade-off: two images of 8.4 MB do not fit in 16 MB, so over-the-air updates are sacrificed for language coverage. Building fewer voices restores OTA (see [Development notes](development#flash-layout-and-ota)).
+
+## 9. Verification
+
+| Level | What is checked | How |
+|-------|-----------------|-----|
+| Host unit tests | Signal K state mapping, glob matching (including back-tracking), NMEA 2000 severity, state and identity, UTF-8 → CP437 conversion, word wrapping, speech ordering and repetition across the `millis()` wrap | `pio test -e native -f native/test_outlook_guardian` |
+| Build | The application links against SensESP and all libraries for the ESP32-S3 | `pio run -e pioarduino_esp32s3` |
+| On target | Start-up, spoken welcome, web interface | Manual, on an ESP32-S3-DevKitC-1 N16R8 |
+| Board | ERC and DRC of the KiCad design | `hardware/outlook_guardian/tools/check.sh` |
+
+## 10. Failure modes and their mitigation
+
+| Failure | Detection | Effect | Mitigation |
+|---------|-----------|--------|------------|
+| I2S or PicoTTS fails to start (e.g. no PSRAM) | Return value at start-up | No speech | LED shows a distinctive double red flash; display shows `NO AUDIO`; alarms still shown and buttons still work |
+| PicoTTS stops on an internal error | Error callback | Current sentence lost | Engine restarted on the next utterance |
+| Engine produces no audio for an utterance | 10 s watchdog in the queue | Sentence skipped | Scheduler moves on; the alarm is repeated later |
+| Amplifier or speaker disconnected | Not detectable (the amplifier has no feedback path) | Silence | Redundant LED and display channels |
+| Signal K server unreachable | WebSocket state | Signal K alarms lost | Automatic fallback to NMEA 2000 ([§3](#3-arbitration-between-sources)) |
+| Configured Wi-Fi unavailable or wrong password | No station connection for 60 s | Web interface unreachable | Fallback access point, closed again 60 s after the station link returns and no client is attached |
+| Display absent or unplugged | I2C probe | No display | Firmware unaffected; display re-detected within 10 s |
+| Alarm or correlation table full | Size check | New entry would be lost | Least severe alarm / orphaned text evicted; otherwise logged |
+
+## 11. Limitations and future work
+
+- **No acknowledgement on NMEA 2000.** The device is listen-only; transmitting PGN 126984 *Alert Response* would let the buttons act on bus-level equipment, at the price of claiming an address and certifying behaviour on the bus.
+- **No delivery confirmation for audio.** A passive amplifier cannot report a broken speaker. A current-sense resistor or a microphone loop-back would close this gap on a future board revision.
+- **Pronunciation, not translation.** The device speaks Signal K messages with the pronunciation of the configured language; it does not translate them.
+- **No standardised alert management.** The behaviour is inspired by, but not certified against, bridge alert management practice (IEC 62923). It is an aid to the watchkeeper, not a substitute for type-approved alarm systems.

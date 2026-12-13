@@ -7,7 +7,23 @@ nav_order: 30
 
 # Step 3: Connect to WiFi and Signal K
 
-A freshly flashed device knows nothing about your network, so it creates its own WiFi network for the setup.
+A freshly flashed device knows nothing about your network, so it creates its own WiFi network for the setup. Provisioning then proceeds in two trust steps: the device is admitted to the boat's WiFi network, and then the Signal K server grants it an access token. Only the second step lets the device's buttons write acknowledgements back to the server.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor You
+  participant OG as Outlook Guardian
+  participant AP as Boat WiFi
+  participant SK as Signal K server
+  You->>OG: join "outlook-guardian" and open 192.168.4.1
+  You->>OG: enter the boat's SSID and password
+  OG->>AP: associate
+  OG->>SK: discover (mDNS) and request access
+  You->>SK: approve with Read/Write, timeout NEVER
+  SK-->>OG: access token
+  OG->>SK: subscribe notifications.*
+```
 
 ## 3.1 Join the device's WiFi network
 

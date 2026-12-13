@@ -7,14 +7,26 @@ nav_order: 50
 
 # Alarm sources
 
-The device has two sources of alarms and uses one at a time:
+This page specifies, precisely and exhaustively, how the two input protocols are interpreted. Where the [architecture page](architecture) explains *why* the device behaves as it does, this page states *what* it does with every field it reads and every request it sends, and is the reference for integrators connecting the device to existing equipment.
 
-- While the websocket connection to the **Signal K** server is up, only Signal K notifications are used and the NMEA 2000 bus is ignored.
+## Arbitration
+
+The device has two sources of alarms and treats one of them as authoritative at any time:
+
+- While the WebSocket connection to the **Signal K** server is up, only Signal K notifications are used and the NMEA 2000 bus is ignored.
 - While it is down, the **NMEA 2000** alerts are used.
 
-A Signal K server that is itself connected to the NMEA 2000 bus already turns the alerts into notifications, so this avoids announcing everything twice.
+A Signal K server that is itself connected to the NMEA 2000 backbone already converts the alerts into notifications, so this rule prevents each alarm from being announced twice.
 
-When the source changes, the alarms of the other source are dropped, as they are no longer kept up to date. During the few seconds after power-up before the Signal K connection is established, an NMEA 2000 alert may be announced and then announced again from Signal K.
+```mermaid
+flowchart LR
+  WS{"Signal K<br/>WebSocket up?"}
+  WS -- yes --> SKP["Use notifications.*<br/>ignore PGN 126983/126985"]
+  WS -- no --> NKP["Use PGN 126983/126985"]
+  SKP & NKP --> T[("Alarm table")]
+```
+
+When the authority changes, the alarms of the other source are dropped, as they are no longer kept up to date. During the few seconds after power-up before the Signal K connection is established, an NMEA 2000 alert may be announced and then announced again from Signal K.
 
 ## Signal K notifications
 
@@ -61,7 +73,7 @@ A button press sends a PUT request over the websocket for each affected notifica
 | Button | Value sent |
 |--------|-----------|
 | Acknowledge | `[]` |
-| Snooze | `["visual"]`, and when the snooze time is over, the value the notification had before |
+| Snooze | `["visual"]`; when the snooze time is over, or earlier if the notification changes its state or message, the value it had before |
 
 For example, acknowledging `notifications.propulsion.port.temperature` sends:
 
@@ -99,7 +111,15 @@ If no text arrives in time, the alert number is used instead:
 
 If the text arrives later, the complete sentence is spoken then.
 
-The category and type words are in the configured language. The description and location are spoken as sent by the device that raised the alert.
+A text whose *Alert* message never follows, for example because the alert was cleared before the text was received, is discarded after 30 seconds.
+
+The category and type words are in the configured language, and the sentence always starts with a capital letter. The description and location are spoken as sent by the device that raised the alert.
+
+### Alert identity
+
+The *Alert* and *Alert Text* messages of the same alert are matched by the fields that identify it: alert system, alert sub-system, alert ID, the NAME of the data source, data-source instance, data-source index and occurrence number. The alert type and category are not part of the identity, so an alert that escalates, for example from warning to alarm, stays one alarm and is announced again with its new severity.
+
+At most 32 alerts are tracked at once. When the table is full, a text still waiting for its alert gives way to a new alert.
 
 ### Alert type
 

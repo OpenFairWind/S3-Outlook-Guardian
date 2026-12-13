@@ -41,6 +41,10 @@ highlighter: rouge
 # custom color scheme
 color_scheme: sensesp
 
+# Render ```mermaid code blocks as diagrams (just-the-docs >= 0.4).
+mermaid:
+  version: "10.9.1"
+
 host: 0.0.0.0
 
 permalink: pretty

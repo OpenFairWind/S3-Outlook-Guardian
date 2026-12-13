@@ -7,6 +7,17 @@ nav_order: 20
 
 # Step 2: Install the software and flash the firmware
 
+The firmware is built with PlatformIO from three ingredients: the SensESP framework, the application and its drivers in this repository, and the PicoTTS speech engine, which is included as a git submodule together with its voice data. The build embeds the selected voices directly into the firmware image, which is why the image is large and why the board must have 16 MB of flash.
+
+```mermaid
+flowchart LR
+  SRC["src/ (SensESP)<br/>examples/outlook_guardian.cpp"] --> CC["xtensa-esp32s3<br/>compiler"]
+  SUB["lib/picotts/esp-picotts<br/>(git submodule)"] --> PY["lib/picotts/build.py<br/>selects voices from<br/>custom_picotts_languages"]
+  PY -- "voice .bin files<br/>assembled in" --> CC
+  DEPS["NMEA2000 · TWAI ·<br/>Adafruit SSD1306/GFX"] --> CC
+  CC --> BIN["firmware.bin<br/>≈ 8.4 MB"] -- "USB, esptool" --> FLASH[("app0 partition<br/>10 MB")]
+```
+
 You need a computer running Windows, macOS or Linux, and about 3 GB of free disk space. The first build downloads the compiler and the libraries, so it needs an internet connection.
 
 ## 2.1 Install the tools
