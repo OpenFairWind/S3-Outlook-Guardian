@@ -1,0 +1,100 @@
+name: Outlook Guardian release
+
+# Continuous delivery: pushing a tag such as `outlook-guardian-v1.0.0` builds
+# the firmware and publishes a GitHub release with the flashable images and
+# the board's manufacturing files. A tag with a suffix, such as
+# `outlook-guardian-v1.1.0-rc1`, is published as a pre-release.
+#
+# The tag prefix keeps these releases apart from the SensESP `vX.Y.Z` tags
+# that the fork inherits from upstream.
+
+on:
+  push:
+    tags:
+      - "outlook-guardian-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/.cache
+            ~/.platformio/packages
+            ~/.platformio/platforms
+          key: ${{ runner.os }}-pio-esp32s3-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-esp32s3-
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+      - name: Build the firmware
+        run: pio run -e pioarduino_esp32s3
+      - name: Collect the release files
+        run: |
+          version="${GITHUB_REF_NAME#outlook-guardian-}"
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            version="dev-${GITHUB_SHA::7}"
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          build=.pio/build/pioarduino_esp32s3
+          fab=hardware/outlook_guardian/fab
+          mkdir dist
+          # firmware.factory.bin is the complete image, written at 0x0.
+          cp "$build/firmware.factory.bin" "dist/outlook-guardian-$version-factory.bin"
+          # firmware.bin is the application alone, written at 0x10000.
+          cp "$build/firmware.bin" "dist/outlook-guardian-$version-app.bin"
+          cp "$fab/outlook_guardian-gerbers.zip" \
+             "$fab/outlook_guardian-bom.csv" \
+             "$fab/outlook_guardian-positions.csv" \
+             "$fab/outlook_guardian-schematic.pdf" \
+             "$fab/outlook_guardian-assembly.pdf" dist/
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          cat > notes.md <<EOF
+          ## Flashing
+
+          Erase the board and write the complete image at offset 0x0:
+
+          \`\`\`sh
+          esptool.py --chip esp32s3 erase_flash
+          esptool.py --chip esp32s3 write_flash 0x0 outlook-guardian-$version-factory.bin
+          \`\`\`
+
+          Erasing resets the settings, including WiFi. To keep them, write only
+          the application image instead: \`esptool.py --chip esp32s3 write_flash 0x10000 outlook-guardian-$version-app.bin\`.
+
+          The board is an ESP32-S3 N16R8 (16 MB flash, 8 MB PSRAM). See the
+          [step-by-step guide](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/docs/pages/outlook_guardian/index.md).
+
+          The \`outlook_guardian-*\` files are the manufacturing files of board
+          revision 0.1, which has not yet been built (CC BY 4.0).
+          EOF
+          ls -l dist
+      - name: Upload the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: outlook-guardian-${{ env.VERSION }}
+          path: dist/*
+          if-no-files-found: error
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Outlook Guardian $VERSION" \
+            --notes-file notes.md --generate-notes $prerelease

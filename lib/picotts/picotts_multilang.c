@@ -17,6 +17,10 @@
 #define ta_bin_start (*picotts_ta_selected)
 #define sg_bin_start (*picotts_sg_selected)
 
+#if defined(__has_include) && !__has_include("esp-picotts/esp_picotts.c")
+#error "PicoTTS is missing: the lib/picotts/esp-picotts submodule is empty. Run: git submodule update --init"
+#endif
+
 #include "esp-picotts/esp_picotts.c"
 
 #undef ta_bin_start

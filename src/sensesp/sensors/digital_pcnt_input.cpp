@@ -65,13 +65,12 @@ esp_err_t DigitalInputPcntCounter::configurePcnt(int interrupt_mode) {
 
   ESP_ERROR_CHECK(pcnt_new_unit(&unit_config, &pcnt_unit_));
 
-  pcnt_chan_config_t chan_config = {.edge_gpio_num = pin_,
-                                    .level_gpio_num = -1,
-                                    .flags = {.invert_edge_input = false,
-                                              .invert_level_input = false,
-                                              .virt_edge_io_level = 0,
-                                              .virt_level_io_level = 0,
-                                              .io_loop_back = false}};
+  // Zero-initialise and set only the GPIOs: the remaining fields and flags
+  // all default to off, and their set differs between ESP-IDF versions
+  // (io_loop_back was removed in ESP-IDF 6).
+  pcnt_chan_config_t chan_config = {};
+  chan_config.edge_gpio_num = pin_;
+  chan_config.level_gpio_num = -1;
 
   ESP_ERROR_CHECK(pcnt_new_channel(pcnt_unit_, &chan_config, &pcnt_channel_));
 

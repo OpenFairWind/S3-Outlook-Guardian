@@ -112,6 +112,39 @@ pio run -e pioarduino_esp32s3
 
 A new decision rule belongs in `outlook_guardian_logic.h` together with a test, rather than inline in the application, whenever it can be expressed without Arduino types.
 
+## Continuous integration and delivery
+
+Two GitHub Actions workflows cover what this fork adds to SensESP; the framework keeps its own `ci.yml` and `docs.yml`.
+
+```mermaid
+flowchart LR
+  PR["push to main / development<br/>or pull request"] --> CI
+  subgraph CI["outlook_guardian.yml"]
+    UT["Host unit tests<br/>pio test -e native"]
+    FW["Firmware builds<br/>outlook_guardian · max98357a_tone ·<br/>picotts_shallow_water · picotts_app"]
+    HW["Board ERC + DRC<br/>kicad/kicad:10.0"]
+  end
+  FW --> ART[("firmware artifact")]
+  TAG["tag outlook-guardian-vX.Y.Z"] --> REL["outlook_guardian_release.yml"]
+  REL --> GHR[("GitHub release:<br/>factory and app images,<br/>gerbers, BOM, PDFs, SHA256SUMS")]
+```
+
+| Workflow | Trigger | What it checks or produces |
+|----------|---------|----------------------------|
+| `outlook_guardian.yml` | Push to `main` or `development`, pull request, manual | All host unit tests; the application and the three test programs built for the ESP32-S3, with the image size checked against the 10 MB partition; ERC and DRC of the board with `hardware/outlook_guardian/tools/ci_check.py`, which fails on errors, unconnected items and schematic/board differences. The application image is kept as an artifact for 30 days. |
+| `outlook_guardian_release.yml` | Tag `outlook-guardian-v*`, manual | Builds the firmware and publishes a GitHub release with the complete image (written at 0x0), the application image (written at 0x10000), the board's manufacturing files and their checksums. A tag with a suffix, such as `-rc1`, makes a pre-release; a manual run only uploads the files as an artifact. |
+| `docs.yml` | Push to `main`, pull request | Builds the documentation site. In this fork it deploys to GitHub Pages only once Pages is enabled with GitHub Actions as its source and the repository variable `DEPLOY_PAGES` is set to `true`. |
+
+To publish a release:
+
+```bash
+git tag outlook-guardian-v1.0.0
+```
+
+```bash
+git push origin outlook-guardian-v1.0.0
+```
+
 ## Extending the firmware
 
 | To add | Change |
