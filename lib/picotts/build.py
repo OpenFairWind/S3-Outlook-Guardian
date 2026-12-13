@@ -24,63 +24,71 @@ lib_dir = os.getcwd()
 src_dir = os.path.join(lib_dir, "esp-picotts")
 lang_dir = os.path.join(src_dir, "pico", "lang")
 
-if not os.path.isfile(os.path.join(src_dir, "esp_picotts.c")):
-    raise SystemExit(
-        "picotts: lib/picotts/esp-picotts is empty. "
-        "Run: git submodule update --init"
+
+def configure():
+    languages = [
+        lang.strip()
+        for lang in env.GetProjectOption("custom_picotts_languages", "en-US")
+        .replace("\n", ",")
+        .split(",")
+        if lang.strip()
+    ]
+    for language in languages:
+        if language not in VOICES:
+            raise SystemExit(
+                "picotts: unknown language '%s' in custom_picotts_languages "
+                "(valid: %s)" % (language, ", ".join(sorted(VOICES)))
+            )
+
+    defines = [
+        ("CONFIG_PICOTTS_RESOURCE_MODE_EMBED", 1),
+        ("CONFIG_PICOTTS_INPUT_QUEUE_SIZE", 256),
+        ("PICOTTS_DEFAULT_LANGUAGE", env.StringifyMacro(languages[0])),
+    ]
+    for language in languages:
+        # Paths of the voice resources embedded by picotts_resources.S
+        ident = language.upper().replace("-", "_")
+        ta_bin, sg_bin = VOICES[language]
+        defines += [
+            ("PICOTTS_LANG_" + ident, 1),
+            ("PICOTTS_%s_TA" % ident,
+             env.StringifyMacro(os.path.join(lang_dir, ta_bin))),
+            ("PICOTTS_%s_SG" % ident,
+             env.StringifyMacro(os.path.join(lang_dir, sg_bin))),
+        ]
+
+    env.Append(
+        CPPPATH=[src_dir, os.path.join(src_dir, "pico", "lib")],
+        CPPDEFINES=defines,
+        CCFLAGS=[
+            "-Wno-implicit-fallthrough",
+            "-Wno-unused-but-set-variable",
+            "-Wno-unused-function",
+        ],
     )
 
-languages = [
-    lang.strip()
-    for lang in env.GetProjectOption("custom_picotts_languages", "en-US")
-    .replace("\n", ",")
-    .split(",")
-    if lang.strip()
-]
-for language in languages:
-    if language not in VOICES:
-        raise SystemExit(
-            "picotts: unknown language '%s' in custom_picotts_languages "
-            "(valid: %s)" % (language, ", ".join(sorted(VOICES)))
+
+    # PicoTTS's quick exp() relies on a floating point representation that does
+    # not hold on Xtensa. esp_picotts.c provides a replacement, so rename the
+    # original out of the way.
+    def rename_quick_exp(env, node):
+        return env.Object(
+            node,
+            CPPDEFINES=list(env["CPPDEFINES"])
+            + [("picoos_quick_exp", "picoos_quick_nope")],
         )
 
-defines = [
-    ("CONFIG_PICOTTS_RESOURCE_MODE_EMBED", 1),
-    ("CONFIG_PICOTTS_INPUT_QUEUE_SIZE", 256),
-    ("PICOTTS_DEFAULT_LANGUAGE", env.StringifyMacro(languages[0])),
-]
-for language in languages:
-    # Paths of the voice resources embedded by picotts_resources.S
-    ident = language.upper().replace("-", "_")
-    ta_bin, sg_bin = VOICES[language]
-    defines += [
-        ("PICOTTS_LANG_" + ident, 1),
-        ("PICOTTS_%s_TA" % ident,
-         env.StringifyMacro(os.path.join(lang_dir, ta_bin))),
-        ("PICOTTS_%s_SG" % ident,
-         env.StringifyMacro(os.path.join(lang_dir, sg_bin))),
-    ]
-
-env.Append(
-    CPPPATH=[src_dir, os.path.join(src_dir, "pico", "lib")],
-    CPPDEFINES=defines,
-    CCFLAGS=[
-        "-Wno-implicit-fallthrough",
-        "-Wno-unused-but-set-variable",
-        "-Wno-unused-function",
-    ],
-)
+    env.AddBuildMiddleware(rename_quick_exp, "*/pico/lib/picoos.c")
 
 
-# PicoTTS's quick exp() relies on a floating point representation that does
-# not hold on Xtensa. esp_picotts.c provides a replacement, so rename the
-# original out of the way.
-def rename_quick_exp(env, node):
-    return env.Object(
-        node,
-        CPPDEFINES=list(env["CPPDEFINES"])
-        + [("picoos_quick_exp", "picoos_quick_nope")],
+# PlatformIO runs this script for every environment of the project, also for
+# those that never use PicoTTS (the native tests, the ESP32 framework builds).
+# Without the submodule, only warn: failing here would break those builds.
+# Firmware that does use PicoTTS then stops at pico_tts.h with the same hint.
+if os.path.isfile(os.path.join(src_dir, "esp_picotts.c")):
+    configure()
+else:
+    print(
+        "picotts: warning: lib/picotts/esp-picotts is empty, so PicoTTS "
+        "cannot be built. Run: git submodule update --init"
     )
-
-
-env.AddBuildMiddleware(rename_quick_exp, "*/pico/lib/picoos.c")

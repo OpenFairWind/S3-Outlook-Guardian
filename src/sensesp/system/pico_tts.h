@@ -2,6 +2,11 @@
 #define SENSESP_SYSTEM_PICO_TTS_H_
 
 #include <Arduino.h>
+
+#if defined(__has_include) && !__has_include(<picotts.h>)
+#error "PicoTTS is missing: the lib/picotts/esp-picotts submodule is empty. Run: git submodule update --init"
+#endif
+
 #include <picotts.h>
 #include <picotts_lang.h>
 #include <deque>
