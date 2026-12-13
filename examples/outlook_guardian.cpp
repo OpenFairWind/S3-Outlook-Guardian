@@ -21,7 +21,12 @@
 #include "sensesp_app.h"
 #include "sensesp_app_builder.h"
 
+// Pure, host-tested logic: glob matching, severity mapping, text layout and
+// the speech scheduling rules.
+#include "outlook_guardian_logic.h"
+
 using namespace sensesp;
+using outlook_guardian::Severity;
 
 // Pin defaults match the ESP32-S3 board configuration in platformio.ini.
 #ifndef MAX98357A_LRC_PIN
@@ -91,8 +96,6 @@ using namespace sensesp;
 // - The language, voice, volume, repeat interval, snooze time and welcome
 //   message are set in the web UI.
 
-enum class Severity { kNone, kAlert, kWarn, kAlarm, kEmergency };
-
 ///////////////////////////////////////////////////////////////////////////////
 // Configuration
 
@@ -112,7 +115,7 @@ class GuardianConfig : public FileSystemSaveable {
   GuardianConfig(const String& config_path) : FileSystemSaveable(config_path) {
     // Only the languages listed in `custom_picotts_languages` are built in.
     for (const char* language : kLanguages) {
-      if (picotts_set_language(language)) {
+      if (picotts_has_language(language)) {
         languages_.push_back(language);
       }
     }
@@ -299,16 +302,18 @@ class SourcesConfig : public FileSystemSaveable {
   // Whether an NMEA 2000 alert of this type and category (PGN 126983) is to
   // be announced.
   bool n2k_alert_enabled(uint8_t type, uint8_t category) const {
-    if ((category == 0 && !n2k_navigational_) ||
-        (category == 1 && !n2k_technical_)) {
+    if ((category == outlook_guardian::kN2kAlertCategoryNavigational &&
+         !n2k_navigational_) ||
+        (category == outlook_guardian::kN2kAlertCategoryTechnical &&
+         !n2k_technical_)) {
       return false;
     }
     switch (type) {
-      case 1:
+      case outlook_guardian::kN2kAlertTypeEmergency:
         return n2k_emergency_;
-      case 2:
+      case outlook_guardian::kN2kAlertTypeAlarm:
         return n2k_alarm_;
-      case 5:
+      case outlook_guardian::kN2kAlertTypeWarning:
         return n2k_warning_;
       default:
         return n2k_caution_;
@@ -464,12 +469,35 @@ struct LatestNotification {
 };
 LatestNotification latest_notification;
 
+void put_notification_method(const String& path, const String& method);
+
+// Make room in a full alarm table for an alarm of the given severity by
+// dropping the least severe one, if it is less severe. A table full of
+// alerts must not keep an emergency out.
+bool make_room_for(Severity severity) {
+  auto victim = alarms.end();
+  for (auto it = alarms.begin(); it != alarms.end(); ++it) {
+    if (victim == alarms.end() ||
+        it->second.severity < victim->second.severity) {
+      victim = it;
+    }
+  }
+  if (victim == alarms.end() || victim->second.severity >= severity) {
+    return false;
+  }
+  ESP_LOGW(__FILENAME__, "Alarm table full: dropping %s",
+           victim->first.c_str());
+  alarms.erase(victim);
+  return true;
+}
+
 void raise_alarm(const String& key, bool from_signalk, Severity severity,
                  const String& message, bool audible, bool remote_acknowledged,
                  const String& method = "") {
   auto it = alarms.find(key);
   if (it == alarms.end()) {
-    if (alarms.size() >= kMaxAlarms) {
+    if (alarms.size() >= kMaxAlarms && !make_room_for(severity)) {
+      ESP_LOGW(__FILENAME__, "Alarm table full: ignoring %s", key.c_str());
       return;
     }
     it = alarms.emplace(key, Alarm{}).first;
@@ -478,6 +506,14 @@ void raise_alarm(const String& key, bool from_signalk, Severity severity,
   if (alarm.severity != severity || alarm.message != message) {
     // New or changed: announce it again, whatever was done about it before.
     ESP_LOGI(__FILENAME__, "Alarm %s: %s", key.c_str(), message.c_str());
+    if (alarm.snoozed && alarm.from_signalk) {
+      // The snooze told the server to stop sounding the notification. The
+      // snooze is over now, so undo that, or the changed alarm would stay
+      // silent on every device.
+      put_notification_method(key, alarm.method_before_snooze.length() > 0
+                                       ? alarm.method_before_snooze
+                                       : "[\"visual\",\"sound\"]");
+    }
     alarm.spoken = false;
     alarm.acknowledged = false;
     alarm.snoozed = false;
@@ -570,17 +606,17 @@ void process_alarms() {
     led_severity = max(led_severity, alarm.severity);
     pending = pending || alarm.is_pending();
 
-    const bool due =
-        !alarm.spoken ||
-        (repeat_interval_ms > 0 && now - alarm.spoken_at_ms > repeat_interval_ms);
-    if (!alarm.is_pending() || !alarm.audible || !due ||
-        alarm.message.length() == 0) {
+    if (!alarm.is_pending() || !alarm.audible ||
+        alarm.message.length() == 0 ||
+        !outlook_guardian::speech_due(alarm.spoken, alarm.spoken_at_ms,
+                                      repeat_interval_ms, now)) {
       continue;
     }
     // The most severe first, then the one that has waited the longest.
-    if (next == nullptr || alarm.severity > next->severity ||
-        (alarm.severity == next->severity && next->spoken &&
-         (!alarm.spoken || now - alarm.spoken_at_ms > now - next->spoken_at_ms))) {
+    if (next == nullptr ||
+        outlook_guardian::speaks_before(
+            {alarm.severity, alarm.spoken, alarm.spoken_at_ms},
+            {next->severity, next->spoken, next->spoken_at_ms}, now)) {
       next = &alarm;
     }
   }
@@ -610,45 +646,11 @@ bool display_found = false;
 // How often to look for a display that is not there.
 constexpr uint32_t kDisplayProbeIntervalMs = 10000;
 
-// Convert UTF-8 to the code page 437 of the display font. Accented letters
-// the font lacks lose their accent.
+// Convert UTF-8 to the code page 437 of the display font.
 String to_display_text(const String& text) {
-  // Latin-1 code points from U+00A0 on, in pairs with their replacement.
-  static const uint8_t kLatin1[][2] = {
-      {0xa1, 0xad}, {0xb0, 0xf8}, {0xbf, 0xa8}, {0xc0, 'A'},  {0xc1, 'A'},
-      {0xc2, 'A'},  {0xc4, 0x8e}, {0xc7, 0x80}, {0xc8, 'E'},  {0xc9, 0x90},
-      {0xca, 'E'},  {0xcb, 'E'},  {0xcc, 'I'},  {0xcd, 'I'},  {0xce, 'I'},
-      {0xcf, 'I'},  {0xd1, 0xa5}, {0xd2, 'O'},  {0xd3, 'O'},  {0xd4, 'O'},
-      {0xd6, 0x99}, {0xd9, 'U'},  {0xda, 'U'},  {0xdb, 'U'},  {0xdc, 0x9a},
-      {0xdf, 0xe1}, {0xe0, 0x85}, {0xe1, 0xa0}, {0xe2, 0x83}, {0xe4, 0x84},
-      {0xe7, 0x87}, {0xe8, 0x8a}, {0xe9, 0x82}, {0xea, 0x88}, {0xeb, 0x89},
-      {0xec, 0x8d}, {0xed, 0xa1}, {0xee, 0x8c}, {0xef, 0x8b}, {0xf1, 0xa4},
-      {0xf2, 0x95}, {0xf3, 0xa2}, {0xf4, 0x93}, {0xf6, 0x94}, {0xf9, 0x97},
-      {0xfa, 0xa3}, {0xfb, 0x96}, {0xfc, 0x81},
-  };
-  String converted;
-  converted.reserve(text.length());
-  for (size_t i = 0; i < text.length(); i++) {
-    const uint8_t byte = text[i];
-    if (byte < 0x80) {
-      converted += static_cast<char>(byte < ' ' ? ' ' : byte);
-      continue;
-    }
-    if ((byte & 0xc0) == 0x80) {
-      continue;  // Continuation byte of a character already handled
-    }
-    char replacement = '?';
-    if ((byte == 0xc2 || byte == 0xc3) && i + 1 < text.length()) {
-      const uint8_t code = ((byte & 0x03) << 6) | (text[i + 1] & 0x3f);
-      for (const auto& pair : kLatin1) {
-        if (pair[0] == code) {
-          replacement = static_cast<char>(pair[1]);
-        }
-      }
-    }
-    converted += replacement;
-  }
-  return converted;
+  const std::string converted = outlook_guardian::utf8_to_cp437(
+      std::string(text.c_str(), text.length()));
+  return String(converted.c_str());
 }
 
 // Print the text word-wrapped from the cursor position, on at most
@@ -656,25 +658,11 @@ String to_display_text(const String& text) {
 void print_wrapped(const String& text, int max_lines) {
   const int x = display.getCursorX();
   int y = display.getCursorY();
-  size_t start = 0;
-  for (int line = 0; line < max_lines && start < text.length(); line++) {
-    while (start < text.length() && text[start] == ' ') {
-      start++;
-    }
-    size_t end = start + kDisplayColumns;
-    if (end > text.length()) {
-      end = text.length();
-    }
-    if (end < text.length() && text[end] != ' ') {
-      // Break at the last space, unless the word fills the whole line.
-      const int space = text.lastIndexOf(' ', end);
-      if (space > static_cast<int>(start)) {
-        end = space;
-      }
-    }
+  for (const std::string& line : outlook_guardian::wrap_lines(
+           std::string(text.c_str(), text.length()), kDisplayColumns,
+           max_lines)) {
     display.setCursor(x, y);
-    display.print(text.substring(start, end));
-    start = end;
+    display.print(line.c_str());
     y += 8;
   }
 }
@@ -839,17 +827,8 @@ bool json_array_contains(JsonVariantConst array, const char* text) {
 }
 
 void handle_sk_notification(const String& path, JsonVariantConst value) {
-  const String state = value["state"] | "";
-  Severity severity = Severity::kNone;
-  if (state == "alert") {
-    severity = Severity::kAlert;
-  } else if (state == "warn") {
-    severity = Severity::kWarn;
-  } else if (state == "alarm") {
-    severity = Severity::kAlarm;
-  } else if (state == "emergency") {
-    severity = Severity::kEmergency;
-  }
+  const Severity severity =
+      outlook_guardian::signalk_state_severity(value["state"] | "");
   if (severity == Severity::kNone) {
     // Removed (null value), or back to "normal" or "nominal".
     alarms.erase(path);
@@ -872,31 +851,6 @@ void handle_sk_notification(const String& path, JsonVariantConst value) {
               audible, acknowledged, method_json);
 }
 
-// Whether the text matches the pattern, in which `*` stands for any run of
-// characters.
-bool glob_match(const char* pattern, const char* text) {
-  const char* star = nullptr;
-  const char* retry = nullptr;
-  while (*text != '\0') {
-    if (*pattern == '*') {
-      star = pattern++;
-      retry = text;
-    } else if (*pattern == *text) {
-      pattern++;
-      text++;
-    } else if (star != nullptr) {
-      pattern = star + 1;
-      text = ++retry;
-    } else {
-      return false;
-    }
-  }
-  while (*pattern == '*') {
-    pattern++;
-  }
-  return *pattern == '\0';
-}
-
 // Subscribes to one of the configured notification paths, which may contain
 // wildcards, and takes the notifications received on it.
 class NotificationListener : public SKListener {
@@ -904,7 +858,7 @@ class NotificationListener : public SKListener {
   NotificationListener(const String& path) : SKListener(path, 1000) {}
 
   bool matches(const String& path) const override {
-    return glob_match(sk_path.c_str(), path.c_str());
+    return outlook_guardian::glob_match(sk_path.c_str(), path.c_str());
   }
 
   void parse_value(const JsonObject& json) override {
@@ -917,15 +871,15 @@ class NotificationListener : public SKListener {
 
 constexpr unsigned long kN2kAlertPgn = 126983L;
 constexpr unsigned long kN2kAlertTextPgn = 126985L;
-// Alert State values of PGN 126983
-constexpr uint8_t kN2kAlertStateDisabled = 0;
-constexpr uint8_t kN2kAlertStateNormal = 1;
-constexpr uint8_t kN2kAlertStateSilenced = 3;
-constexpr uint8_t kN2kAlertStateAcknowledged = 4;
+using outlook_guardian::kN2kAlertStateAcknowledged;
+using outlook_guardian::kN2kAlertStateSilenced;
 // How long to wait for the Alert Text of a newly raised alert before
 // announcing it without a description.
 constexpr uint32_t kN2kAlertTextWaitMs = 2000;
 constexpr size_t kN2kMaxAlerts = 32;
+// An Alert Text whose Alert has not shown up after this long is dropped, so
+// that orphaned texts cannot fill the table and keep real alerts out.
+constexpr uint32_t kN2kOrphanTextTimeoutMs = 30000;
 
 struct N2kAlert {
   uint8_t type = 0;
@@ -936,6 +890,8 @@ struct N2kAlert {
   // Raised according to an Alert message; the text alone does not raise it.
   bool raised = false;
   uint32_t raised_at_ms = 0;
+  // When either message was last received for this alert
+  uint32_t updated_at_ms = 0;
   bool silenced = false;
   bool acknowledged = false;
 };
@@ -955,11 +911,9 @@ String parse_n2k_alert_header(const tN2kMsg& msg, int& index, uint8_t& type,
   const uint8_t instance = msg.GetByte(index);
   const uint8_t source_index = msg.GetByte(index);
   const uint8_t occurrence = msg.GetByte(index);
-  char key[64];
-  snprintf(key, sizeof(key), "n2k:%u/%u/%u/%u/%016llx/%u/%u/%u", type, system,
-           subsystem, id, static_cast<unsigned long long>(source_name),
-           instance, source_index, occurrence);
-  return key;
+  return outlook_guardian::n2k_alert_key(system, subsystem, id, source_name,
+                                        instance, source_index, occurrence)
+      .c_str();
 }
 
 N2kAlert* find_n2k_alert(const String& key) {
@@ -968,7 +922,21 @@ N2kAlert* find_n2k_alert(const String& key) {
     return &it->second;
   }
   if (n2k_alerts.size() >= kN2kMaxAlerts) {
-    return nullptr;
+    // Full: an orphaned text, never raised, gives its place to a new alert.
+    auto orphan = n2k_alerts.end();
+    for (auto candidate = n2k_alerts.begin(); candidate != n2k_alerts.end();
+         ++candidate) {
+      if (!candidate->second.raised) {
+        orphan = candidate;
+        break;
+      }
+    }
+    if (orphan == n2k_alerts.end()) {
+      ESP_LOGW(__FILENAME__, "NMEA 2000 alert table full: ignoring %s",
+               key.c_str());
+      return nullptr;
+    }
+    n2k_alerts.erase(orphan);
   }
   return &n2k_alerts[key];
 }
@@ -983,16 +951,7 @@ String read_n2k_string(const tN2kMsg& msg, int& index) {
 }
 
 Severity n2k_alert_severity(const N2kAlert& alert) {
-  switch (alert.type) {
-    case 1:
-      return Severity::kEmergency;
-    case 2:
-      return Severity::kAlarm;
-    case 5:
-      return Severity::kWarn;
-    default:
-      return Severity::kAlert;
-  }
+  return outlook_guardian::n2k_alert_severity(alert.type);
 }
 
 // The words used to compose the NMEA 2000 alert sentences and the startup
@@ -1042,27 +1001,35 @@ String compose_n2k_alert_message(const N2kAlert& alert) {
   const Phrases& words = phrases();
   const char* type;
   switch (alert.type) {
-    case 1:
+    case outlook_guardian::kN2kAlertTypeEmergency:
       type = words.emergency_alarm;
       break;
-    case 2:
+    case outlook_guardian::kN2kAlertTypeAlarm:
       type = words.alarm;
       break;
-    case 5:
+    case outlook_guardian::kN2kAlertTypeWarning:
       type = words.warning;
       break;
-    case 8:
+    case outlook_guardian::kN2kAlertTypeCaution:
       type = words.caution;
       break;
     default:
       type = words.alert;
       break;
   }
-  const char* category = alert.category == 0   ? words.navigational
-                         : alert.category == 1 ? words.technical
-                                               : "";
-  String message = words.category_first ? String(category) + type
-                                        : String(type) + category;
+  const char* category =
+      alert.category == outlook_guardian::kN2kAlertCategoryNavigational
+          ? words.navigational
+      : alert.category == outlook_guardian::kN2kAlertCategoryTechnical
+          ? words.technical
+          : "";
+  // In English the type word is lower case, to follow the category: give
+  // it a capital when there is no category in front of it.
+  String message = String(
+      outlook_guardian::capitalize(words.category_first
+                                       ? std::string(category) + type
+                                       : std::string(type) + category)
+          .c_str());
   if (alert.text.length() == 0) {
     return message + " " + words.number + " " + String(alert.id) + ".";
   }
@@ -1084,7 +1051,7 @@ void handle_n2k_alert(const tN2kMsg& msg) {
   index += 11;
   const uint8_t state = msg.GetByte(index);
 
-  if (state == kN2kAlertStateDisabled || state == kN2kAlertStateNormal) {
+  if (!outlook_guardian::n2k_alert_state_raised(state)) {
     // Cleared: forget it so that it is announced again the next time.
     n2k_alerts.erase(key);
     alarms.erase(key);
@@ -1097,6 +1064,7 @@ void handle_n2k_alert(const tN2kMsg& msg) {
   alert->type = type;
   alert->category = category;
   alert->id = id;
+  alert->updated_at_ms = millis();
   alert->silenced = state == kN2kAlertStateSilenced;
   alert->acknowledged = state == kN2kAlertStateAcknowledged;
   if (!alert->raised) {
@@ -1119,6 +1087,7 @@ void handle_n2k_alert_text(const tN2kMsg& msg) {
   alert->type = type;
   alert->category = category;
   alert->id = id;
+  alert->updated_at_ms = millis();
   alert->text = read_n2k_string(msg, index);
   alert->location = read_n2k_string(msg, index);
 }
@@ -1142,6 +1111,15 @@ void handle_n2k_message(const tN2kMsg& msg) {
 // text is known, or without it if the text does not show up in time. A text
 // arriving after that changes the message, which is then spoken again.
 void raise_n2k_alarms() {
+  const uint32_t now = millis();
+  for (auto it = n2k_alerts.begin(); it != n2k_alerts.end();) {
+    if (!it->second.raised &&
+        now - it->second.updated_at_ms > kN2kOrphanTextTimeoutMs) {
+      it = n2k_alerts.erase(it);
+    } else {
+      ++it;
+    }
+  }
   for (auto& [key, alert] : n2k_alerts) {
     if (!sources->n2k_alert_enabled(alert.type, alert.category)) {
       alarms.erase(key);
@@ -1149,7 +1127,7 @@ void raise_n2k_alarms() {
     }
     if (alert.raised &&
         (alert.text.length() > 0 ||
-         millis() - alert.raised_at_ms > kN2kAlertTextWaitMs)) {
+         now - alert.raised_at_ms > kN2kAlertTextWaitMs)) {
       raise_alarm(key, false, n2k_alert_severity(alert),
                   compose_n2k_alert_message(alert), !alert.silenced,
                   alert.acknowledged);
@@ -1181,15 +1159,43 @@ void check_alarm_source() {
 constexpr uint32_t kAccessPointFallbackMs = 60000;
 constexpr char kAccessPointFallbackPassword[] = "thisisfine";
 
+// How long the infrastructure connection must have been back before the
+// fallback access point is closed again.
+constexpr uint32_t kAccessPointFallbackCloseMs = 60000;
+
 // With the access point disabled in the WiFi settings, a wrong password or a
-// network that is gone would lock the user out of the device.
+// network that is gone would lock the user out of the device. The fallback
+// access point uses a well-known password, so it is closed again once the
+// device has been back on the configured network for a minute and nobody is
+// connected to it.
 void check_access_point_fallback() {
   static uint32_t last_ok_ms = 0;
-  if (WiFi.isConnected() || (WiFi.getMode() & WIFI_MODE_AP)) {
-    last_ok_ms = millis();
+  static uint32_t connected_since_ms = 0;
+  static bool fallback_open = false;
+  const uint32_t now = millis();
+
+  if (fallback_open) {
+    if (!WiFi.isConnected()) {
+      connected_since_ms = now;
+      return;
+    }
+    if (now - connected_since_ms < kAccessPointFallbackCloseMs ||
+        WiFi.softAPgetStationNum() > 0) {
+      return;
+    }
+    ESP_LOGI(__FILENAME__, "WiFi connection is back: closing the access point");
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_STA);
+    fallback_open = false;
+    last_ok_ms = now;
     return;
   }
-  if (millis() - last_ok_ms < kAccessPointFallbackMs) {
+
+  if (WiFi.isConnected() || (WiFi.getMode() & WIFI_MODE_AP)) {
+    last_ok_ms = now;
+    return;
+  }
+  if (now - last_ok_ms < kAccessPointFallbackMs) {
     return;
   }
   const String ssid = SensESPBaseApp::get_hostname();
@@ -1197,8 +1203,12 @@ void check_access_point_fallback() {
            ssid.c_str());
   // The client keeps trying to join the configured network.
   WiFi.mode(WIFI_AP_STA);
-  if (!WiFi.softAP(ssid.c_str(), kAccessPointFallbackPassword)) {
+  if (WiFi.softAP(ssid.c_str(), kAccessPointFallbackPassword)) {
+    fallback_open = true;
+    connected_since_ms = now;
+  } else {
     ESP_LOGE(__FILENAME__, "Failed to start the access point");
+    last_ok_ms = now;  // Try again after another full timeout
   }
 }
 

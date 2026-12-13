@@ -1,0 +1,231 @@
+/**
+ * @file outlook_guardian_logic_test.cpp
+ * @brief Host unit tests for the pure logic of the Outlook Guardian firmware
+ *        (examples/outlook_guardian_logic.h).
+ *
+ * Runs on the `native` env (no Arduino):
+ *   pio test -e native -f native/test_outlook_guardian
+ */
+
+#include <unity.h>
+
+#include <cstdint>
+#include <string>
+
+#include "../../../examples/outlook_guardian_logic.h"
+
+using namespace outlook_guardian;
+
+void setUp(void) {}
+void tearDown(void) {}
+
+// --- Signal K -------------------------------------------------------------
+
+void test_signalk_states(void) {
+  TEST_ASSERT_TRUE(signalk_state_severity("alert") == Severity::kAlert);
+  TEST_ASSERT_TRUE(signalk_state_severity("warn") == Severity::kWarn);
+  TEST_ASSERT_TRUE(signalk_state_severity("alarm") == Severity::kAlarm);
+  TEST_ASSERT_TRUE(signalk_state_severity("emergency") ==
+                   Severity::kEmergency);
+  TEST_ASSERT_TRUE(signalk_state_severity("normal") == Severity::kNone);
+  TEST_ASSERT_TRUE(signalk_state_severity("nominal") == Severity::kNone);
+  TEST_ASSERT_TRUE(signalk_state_severity("") == Severity::kNone);
+  TEST_ASSERT_TRUE(signalk_state_severity("ALARM") == Severity::kNone);
+}
+
+void test_severity_is_ordered(void) {
+  TEST_ASSERT_TRUE(Severity::kNone < Severity::kAlert);
+  TEST_ASSERT_TRUE(Severity::kAlert < Severity::kWarn);
+  TEST_ASSERT_TRUE(Severity::kWarn < Severity::kAlarm);
+  TEST_ASSERT_TRUE(Severity::kAlarm < Severity::kEmergency);
+}
+
+void test_glob_exact(void) {
+  TEST_ASSERT_TRUE(glob_match("notifications.mob", "notifications.mob"));
+  TEST_ASSERT_FALSE(glob_match("notifications.mob", "notifications.mob.x"));
+  TEST_ASSERT_FALSE(glob_match("notifications.mob", "notifications.mo"));
+}
+
+void test_glob_wildcards(void) {
+  TEST_ASSERT_TRUE(glob_match("notifications.*", "notifications.mob"));
+  TEST_ASSERT_TRUE(glob_match("notifications.*", "notifications.a.b.c"));
+  TEST_ASSERT_TRUE(glob_match("notifications.*", "notifications."));
+  TEST_ASSERT_TRUE(glob_match("notifications.propulsion.*.temperature",
+                              "notifications.propulsion.port.temperature"));
+  TEST_ASSERT_FALSE(glob_match("notifications.propulsion.*.temperature",
+                               "notifications.propulsion.port.oilPressure"));
+  TEST_ASSERT_TRUE(glob_match("*", ""));
+  TEST_ASSERT_TRUE(glob_match("**", "abc"));
+  TEST_ASSERT_FALSE(glob_match("", "abc"));
+}
+
+void test_glob_backtracking(void) {
+  // The first candidate for the `*` is wrong: the matcher must retry.
+  TEST_ASSERT_TRUE(glob_match("a*ab", "aaab"));
+  TEST_ASSERT_TRUE(glob_match("*.temp", "a.temp.b.temp"));
+  TEST_ASSERT_FALSE(glob_match("*.temp", "a.temp.b"));
+}
+
+// --- NMEA 2000 ------------------------------------------------------------
+
+void test_n2k_severity(void) {
+  TEST_ASSERT_TRUE(n2k_alert_severity(kN2kAlertTypeEmergency) ==
+                   Severity::kEmergency);
+  TEST_ASSERT_TRUE(n2k_alert_severity(kN2kAlertTypeAlarm) == Severity::kAlarm);
+  TEST_ASSERT_TRUE(n2k_alert_severity(kN2kAlertTypeWarning) ==
+                   Severity::kWarn);
+  TEST_ASSERT_TRUE(n2k_alert_severity(kN2kAlertTypeCaution) ==
+                   Severity::kAlert);
+  TEST_ASSERT_TRUE(n2k_alert_severity(15) == Severity::kAlert);
+}
+
+void test_n2k_states(void) {
+  TEST_ASSERT_FALSE(n2k_alert_state_raised(kN2kAlertStateDisabled));
+  TEST_ASSERT_FALSE(n2k_alert_state_raised(kN2kAlertStateNormal));
+  TEST_ASSERT_TRUE(n2k_alert_state_raised(kN2kAlertStateActive));
+  TEST_ASSERT_TRUE(n2k_alert_state_raised(kN2kAlertStateSilenced));
+  TEST_ASSERT_TRUE(n2k_alert_state_raised(kN2kAlertStateAcknowledged));
+  TEST_ASSERT_TRUE(n2k_alert_state_raised(kN2kAlertStateAwaitingAcknowledge));
+}
+
+void test_n2k_key_identity(void) {
+  const std::string key =
+      n2k_alert_key(3, 4, 12, 0x1122334455667788ULL, 0, 1, 2);
+  TEST_ASSERT_EQUAL_STRING("n2k:3/4/12/1122334455667788/0/1/2", key.c_str());
+  // Any field of the identity makes another alert.
+  TEST_ASSERT_TRUE(key != n2k_alert_key(3, 4, 13, 0x1122334455667788ULL, 0, 1,
+                                        2));
+  TEST_ASSERT_TRUE(key != n2k_alert_key(3, 4, 12, 0x1122334455667789ULL, 0, 1,
+                                        2));
+  TEST_ASSERT_TRUE(key != n2k_alert_key(3, 4, 12, 0x1122334455667788ULL, 0, 1,
+                                        3));
+}
+
+void test_n2k_key_max_length_fits(void) {
+  const std::string key =
+      n2k_alert_key(255, 255, 65535, UINT64_MAX, 255, 255, 255);
+  TEST_ASSERT_EQUAL_STRING("n2k:255/255/65535/ffffffffffffffff/255/255/255",
+                           key.c_str());
+}
+
+// --- Display --------------------------------------------------------------
+
+void test_cp437_ascii_and_controls(void) {
+  TEST_ASSERT_EQUAL_STRING("Low oil", utf8_to_cp437("Low oil").c_str());
+  TEST_ASSERT_EQUAL_STRING("a b c ", utf8_to_cp437("a\tb\nc\x7f").c_str());
+}
+
+void test_cp437_accents(void) {
+  // é is U+00E9, CP437 0x82; À has no CP437 glyph and loses its accent.
+  TEST_ASSERT_EQUAL_STRING("\x82", utf8_to_cp437("\xc3\xa9").c_str());
+  TEST_ASSERT_EQUAL_STRING("A", utf8_to_cp437("\xc3\x80").c_str());
+  TEST_ASSERT_EQUAL_STRING("\xf8", utf8_to_cp437("\xc2\xb0").c_str());
+}
+
+void test_cp437_unknown(void) {
+  // A three-byte character (the euro sign) becomes one '?'.
+  TEST_ASSERT_EQUAL_STRING("1?", utf8_to_cp437("1\xe2\x82\xac").c_str());
+  // A truncated sequence at the end does not read past the string.
+  TEST_ASSERT_EQUAL_STRING("x?", utf8_to_cp437("x\xc3").c_str());
+}
+
+void test_wrap_breaks_at_spaces(void) {
+  const auto lines = wrap_lines("Engine coolant temperature is high", 21, 4);
+  TEST_ASSERT_EQUAL(2, lines.size());
+  TEST_ASSERT_EQUAL_STRING("Engine coolant", lines[0].c_str());
+  TEST_ASSERT_EQUAL_STRING("temperature is high", lines[1].c_str());
+}
+
+void test_wrap_cuts_long_words(void) {
+  const auto lines = wrap_lines("abcdefghij", 4, 4);
+  TEST_ASSERT_EQUAL(3, lines.size());
+  TEST_ASSERT_EQUAL_STRING("abcd", lines[0].c_str());
+  TEST_ASSERT_EQUAL_STRING("ij", lines[2].c_str());
+}
+
+void test_wrap_limits_lines(void) {
+  const auto lines = wrap_lines("one two three four five six", 5, 2);
+  TEST_ASSERT_EQUAL(2, lines.size());
+  TEST_ASSERT_EQUAL_STRING("one", lines[0].c_str());
+  TEST_ASSERT_EQUAL_STRING("two", lines[1].c_str());
+}
+
+void test_wrap_edge_cases(void) {
+  TEST_ASSERT_EQUAL(0, wrap_lines("", 21, 4).size());
+  TEST_ASSERT_EQUAL(0, wrap_lines("     ", 21, 4).size());
+  TEST_ASSERT_EQUAL(0, wrap_lines("text", 0, 4).size());
+  const auto exact = wrap_lines("abcd efgh", 4, 4);
+  TEST_ASSERT_EQUAL(2, exact.size());
+  TEST_ASSERT_EQUAL_STRING("abcd", exact[0].c_str());
+  TEST_ASSERT_EQUAL_STRING("efgh", exact[1].c_str());
+}
+
+// --- Speech scheduling ----------------------------------------------------
+
+void test_more_severe_first(void) {
+  const SpeechCandidate alarm{Severity::kAlarm, true, 0};
+  const SpeechCandidate warn{Severity::kWarn, false, 0};
+  TEST_ASSERT_TRUE(speaks_before(alarm, warn, 1000));
+  TEST_ASSERT_FALSE(speaks_before(warn, alarm, 1000));
+}
+
+void test_new_before_repeated(void) {
+  const SpeechCandidate fresh{Severity::kWarn, false, 0};
+  const SpeechCandidate repeat{Severity::kWarn, true, 100};
+  TEST_ASSERT_TRUE(speaks_before(fresh, repeat, 1000));
+  TEST_ASSERT_FALSE(speaks_before(repeat, fresh, 1000));
+  TEST_ASSERT_FALSE(speaks_before(fresh, fresh, 1000));
+}
+
+void test_longest_waiting_first_across_wrap(void) {
+  // `older` was spoken just before millis() wrapped, `newer` just after.
+  const SpeechCandidate older{Severity::kAlarm, true, UINT32_MAX - 500};
+  const SpeechCandidate newer{Severity::kAlarm, true, 200};
+  TEST_ASSERT_TRUE(speaks_before(older, newer, 1000));
+  TEST_ASSERT_FALSE(speaks_before(newer, older, 1000));
+}
+
+void test_speech_due(void) {
+  TEST_ASSERT_TRUE(speech_due(false, 0, 30000, 5));
+  TEST_ASSERT_FALSE(speech_due(true, 1000, 30000, 31000));
+  TEST_ASSERT_TRUE(speech_due(true, 1000, 30000, 31001));
+  // Zero interval: once only.
+  TEST_ASSERT_FALSE(speech_due(true, 0, 0, UINT32_MAX));
+  // Across the wrap of millis().
+  TEST_ASSERT_TRUE(speech_due(true, UINT32_MAX - 10000, 15000, 10000));
+  TEST_ASSERT_FALSE(speech_due(true, UINT32_MAX - 10000, 30000, 10000));
+}
+
+void test_capitalize(void) {
+  TEST_ASSERT_EQUAL_STRING("Alarm", capitalize("alarm").c_str());
+  TEST_ASSERT_EQUAL_STRING("Alarm", capitalize("Alarm").c_str());
+  TEST_ASSERT_EQUAL_STRING("", capitalize("").c_str());
+  TEST_ASSERT_EQUAL_STRING("\xc3\xa9t\xc3\xa9",
+                           capitalize("\xc3\xa9t\xc3\xa9").c_str());
+}
+
+int main(int argc, char** argv) {
+  UNITY_BEGIN();
+  RUN_TEST(test_signalk_states);
+  RUN_TEST(test_severity_is_ordered);
+  RUN_TEST(test_glob_exact);
+  RUN_TEST(test_glob_wildcards);
+  RUN_TEST(test_glob_backtracking);
+  RUN_TEST(test_n2k_severity);
+  RUN_TEST(test_n2k_states);
+  RUN_TEST(test_n2k_key_identity);
+  RUN_TEST(test_n2k_key_max_length_fits);
+  RUN_TEST(test_cp437_ascii_and_controls);
+  RUN_TEST(test_cp437_accents);
+  RUN_TEST(test_cp437_unknown);
+  RUN_TEST(test_wrap_breaks_at_spaces);
+  RUN_TEST(test_wrap_cuts_long_words);
+  RUN_TEST(test_wrap_limits_lines);
+  RUN_TEST(test_wrap_edge_cases);
+  RUN_TEST(test_more_severe_first);
+  RUN_TEST(test_new_before_repeated);
+  RUN_TEST(test_longest_waiting_first_across_wrap);
+  RUN_TEST(test_speech_due);
+  RUN_TEST(test_capitalize);
+  return UNITY_END();
+}

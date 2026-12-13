@@ -15,6 +15,16 @@ The Outlook Guardian is a talking alarm annunciator for boats: an ESP32-S3 devic
 
 It is built with SensESP, and this repository is a fork of [SignalK/SensESP](https://github.com/SignalK/SensESP) that adds the application and the drivers it needs.
 
+```mermaid
+flowchart LR
+  SK["Signal K server<br/>notifications.*"] -- WebSocket --> OG
+  N2K["NMEA 2000 bus<br/>PGN 126983/126985"] -- "CAN (fallback)" --> OG
+  OG["Outlook Guardian<br/>alarm table + severity scheduler"] -- "PicoTTS, I2S" --> SPK(("Speaker"))
+  OG --> LED(("RGB LED")) & OLED["OLED display"]
+  BTN["Acknowledge / Snooze"] --> OG
+  OG -. "PUT …method" .-> SK
+```
+
 ## Hardware
 
 * ESP32-S3-DevKitC-1 N16R8 (16 MB flash, 8 MB PSRAM)
@@ -68,12 +78,19 @@ A step-by-step guide, from a bare board to a speaking device, is in [`docs/pages
 
 Reference:
 
+* [System architecture](docs/pages/outlook_guardian/architecture.md) - layering, alarm life-cycle, source arbitration, speech scheduling, concurrency, resource budget and failure modes
 * [Alarm sources](docs/pages/outlook_guardian/alarm_sources.md) - how Signal K notifications and NMEA 2000 alerts are handled
-* [Development notes](docs/pages/outlook_guardian/development.md) - code structure, languages and flash layout
+* [Development notes](docs/pages/outlook_guardian/development.md) - code structure, tests, languages and flash layout
+
+The decision logic is unit tested on the host:
+
+```sh
+pio test -e native -f native/test_outlook_guardian
+```
 
 ## Status
 
-The firmware builds, flashes and starts on the board. The audio output, the handling of live Signal K notifications and the reception of NMEA 2000 alerts have not yet been tested against real equipment.
+The firmware builds, flashes and starts on the board, and its decision logic passes the host unit tests. The audio output, the handling of live Signal K notifications and the reception of NMEA 2000 alerts have not yet been tested against real equipment.
 
 ## License
 

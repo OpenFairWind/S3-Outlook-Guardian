@@ -7,6 +7,8 @@ nav_order: 40
 
 # Step 4: Configure and test
 
+With the device on the network, this step adapts it to the vessel and its crew, then verifies the complete chain — from a notification on the Signal K server to a spoken sentence, a lit LED and an acknowledgement travelling back to the server. The second half of the page describes the device's behaviour in daily operation. The rules that govern that behaviour are derived formally in [System architecture](architecture).
+
 ## 4.1 Choose the language and voice
 
 1. Open the device's web interface (`http://outlook-guardian.local/`).
@@ -126,7 +128,17 @@ The display dims while no alarm is raised. Accented letters that the display fon
 
 ## Buttons
 
-Both buttons act on all the alarms that are waiting at that moment.
+Both buttons act on all the alarms that are waiting at that moment. Their effect on an alarm follows the life-cycle below; the complete state machine is in [System architecture](architecture#22-life-cycle).
+
+```mermaid
+flowchart LR
+  P(["Pending:<br/>spoken, LED blinking"]) -- Snooze --> S(["Snoozed:<br/>silent, LED steady"])
+  S -- "snooze time over" --> P
+  P -- Acknowledge --> A(["Acknowledged:<br/>silent, LED steady"])
+  S -- Acknowledge --> A
+  A -- "alarm changes" --> P
+  S -- "alarm changes" --> P
+```
 
 | Button | Effect |
 |--------|--------|
@@ -141,12 +153,26 @@ The BOOT button on the board keeps its SensESP function: a short press restarts 
 
 When the device has not been able to join the configured network for one minute, for example because of a mistyped password, it opens its own access point again: `outlook-guardian`, password `thisisfine`. The display then shows `AP` and the address `192.168.4.1`. Join the access point and open `http://192.168.4.1/` to correct the WiFi settings.
 
-The device keeps trying to join the configured network in the meantime. The access point stays open until the next restart.
+The device keeps trying to join the configured network in the meantime. Once it has been back on that network for a minute and nobody is connected to the access point, it closes the access point again, so that a network protected by a well-known password does not stay open on board.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Station
+  Station : Joined to the boat's network
+  Fallback : Own access point open
+  Fallback : (and still trying the boat's network)
+  Station --> Fallback : not connected for 60 s
+  Fallback --> Station : connected for 60 s and no client on the access point
+```
+
+If the access point is enabled in the WiFi settings, it is managed by SensESP and this fallback never takes over.
 
 ## How alarms are spoken
 
 - The most severe alarm is spoken first.
 - An alarm is repeated at the configured interval until it clears or is acknowledged or snoozed.
-- Several alarms take turns, one sentence at a time.
+- Several alarms take turns, one sentence at a time. Among alarms of the same severity, a new alarm goes before a repeated one, and repeated ones go in the order they were last heard.
+- Up to 32 alarms are held at once. If more are raised, a new alarm replaces the least severe one, but only if it is more severe.
 
 For exactly how each kind of notification and alert is treated, see [Alarm sources](alarm_sources).

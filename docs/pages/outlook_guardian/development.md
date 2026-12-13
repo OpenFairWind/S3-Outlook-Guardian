@@ -7,11 +7,15 @@ nav_order: 60
 
 # Development notes
 
+These notes are for maintainers who change or extend the firmware. They complement the design description in [System architecture](architecture) with the practical details: where things are, how they are built and tested, and which parts of the framework were modified.
+
 ## Files
 
 | File | Contents |
 |------|----------|
 | `examples/outlook_guardian.cpp` | The application |
+| `examples/outlook_guardian_logic.h` | Pure, hardware-independent logic of the application, unit tested on the host |
+| `test/native/test_outlook_guardian/` | Host unit tests of that logic |
 | `examples/outlook_guardian_16MB.csv` | Flash partition table |
 | `src/sensesp/system/pico_tts.h` | `PicoTTS`: queued text-to-speech output |
 | `src/sensesp/system/max98357a.h` | `MAX98357A`: I2S amplifier driver |
@@ -29,10 +33,28 @@ nav_order: 60
 - `process_alarms()` runs ten times a second. It wakes up snoozed alarms, picks the next alarm to speak and updates the LED.
 - `acknowledge_alarms()` and `snooze_alarms()` are called by the buttons.
 - `update_display()` draws the network and stream status and `latest_notification` on the SSD1306 display, if one answers on the I2C bus. It sends a frame only when the picture has changed. Without a display it does nothing but look for one every ten seconds.
+- `outlook_guardian_logic.h` contains the decisions that need no hardware: the mapping of Signal K states and NMEA 2000 alert types to severities, glob matching of notification paths, the NMEA 2000 alert identity, the speech ordering and repetition rules, UTF-8 to CP437 conversion and word wrapping for the display.
 - `SourcesConfig` holds the Signal K paths and the NMEA 2000 alert types and categories to announce. `setup()` creates one `NotificationListener` per path, which is why a change needs a restart.
 - `check_alarm_source()` switches between Signal K and NMEA 2000 as the server connection comes and goes.
 
 Everything runs on the SensESP event loop. The speech synthesis runs in its own task inside `PicoTTS`.
+
+```mermaid
+flowchart TB
+  setup["setup()"] --> app["SensESPAppBuilder<br/>(AlarmLed as status LED)"]
+  setup --> cfg["GuardianConfig · SourcesConfig"]
+  setup --> audio["MAX98357A.begin() → PicoTTS.begin()"]
+  setup --> lst["NotificationListener × N paths"]
+  setup --> n2k["tNMEA2000_esp32 (listen-only)"]
+  setup --> btn["Debounced buttons"]
+  lst -- parse_value --> hsk["handle_sk_notification()"] --> ra["raise_alarm()"]
+  n2k -- "ParseMessages, 1 ms" --> hn["handle_n2k_message()"] --> corr[("n2k_alerts")]
+  loop100["every 100 ms"] --> cas["check_alarm_source()"] --> rn["raise_n2k_alarms()"] --> pa["process_alarms()"] --> apf["check_access_point_fallback()"] --> ud["update_display()"]
+  corr --> rn --> ra
+  ra --> tab[("alarms")]
+  tab --> pa -- say --> tts["PicoTTS queue"]
+  btn --> ack["acknowledge_alarms() / snooze_alarms()"] --> tab
+```
 
 ## Languages
 
@@ -69,10 +91,36 @@ custom_picotts_languages = en-US, it-IT
 
 Changing the partition table moves the configuration filesystem, so the device's settings, including WiFi, have to be entered again.
 
-## Change to the SensESP framework
+## Changes to the SensESP framework and libraries
 
-`SensESPAppBuilder::set_system_status_led()` and `SensESPApp::set_system_status_led()` accept any `BaseSystemStatusLed` instead of only the monochrome `SystemStatusLed`. This is what lets the application install its own RGB LED handler.
+- `SensESPAppBuilder::set_system_status_led()` and `SensESPApp::set_system_status_led()` accept any `BaseSystemStatusLed` instead of only the monochrome `SystemStatusLed`. This is what lets the application install its own RGB LED handler.
+- `lib/picotts` adds run-time voice selection to the upstream engine without modifying its sources: `picotts_set_language()` selects the voice for the next `picotts_init()`, and `picotts_has_language()` tells whether a voice is built in without changing the selection. The application uses the latter to offer only the built-in languages in the web interface.
+
+## Tests
+
+The hardware-independent logic is tested on the development host:
+
+```bash
+pio test -e native -f native/test_outlook_guardian
+```
+
+The suite covers the Signal K state mapping, glob matching including back-tracking, the NMEA 2000 severity, state and identity rules, CP437 conversion of accented and multi-byte characters, word wrapping at the display width, and the speech ordering and repetition rules across the wrap of `millis()`. To compile-check the whole application, build it:
+
+```bash
+pio run -e pioarduino_esp32s3
+```
+
+A new decision rule belongs in `outlook_guardian_logic.h` together with a test, rather than inline in the application, whenever it can be expressed without Arduino types.
+
+## Extending the firmware
+
+| To add | Change |
+|--------|--------|
+| A language for the composed NMEA 2000 sentences | A row of `kPhrases` (the voice itself must be one PicoTTS supports) |
+| A voice variant | A row of `kVoices` (name and pitch in percent) |
+| A setting | A member and its JSON key in `GuardianConfig::to_json()`/`from_json()`, and its schema in `ConfigSchema(const GuardianConfig&)` |
+| An alarm source | An adapter that calls `raise_alarm()` with a unique key prefix and erases its keys when the condition clears; extend `check_alarm_source()` if it competes with the existing sources |
 
 ## Not verified
 
-The firmware has been built, flashed and seen to start on an ESP32-S3-DevKitC-1 N16R8. The following have not yet been tested against real equipment: the audio output in each language and voice, the handling of live Signal K notifications including the button requests, the reception of NMEA 2000 alerts, the SSD1306 display, and the audio fault indication on the LED.
+The firmware has been built, flashed and seen to start on an ESP32-S3-DevKitC-1 N16R8, and its pure logic passes the host tests. The following have not yet been tested against real equipment: the audio output in each language and voice, the handling of live Signal K notifications including the button requests, the reception of NMEA 2000 alerts, the SSD1306 display, the closing of the fallback access point, and the audio fault indication on the LED.
