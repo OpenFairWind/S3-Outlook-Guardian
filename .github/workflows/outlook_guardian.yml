@@ -1,0 +1,121 @@
+name: Outlook Guardian CI
+
+# Checks of what this fork adds to SensESP: the host unit tests, the
+# Outlook Guardian firmware and its test programs for the ESP32-S3, and the
+# KiCad board design. The framework itself is covered by ci.yml.
+
+on:
+  push:
+    branches: [main, development]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    name: Host unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/.cache
+          key: ${{ runner.os }}-pio-native-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-native-
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+      - name: Run the native test suites
+        run: pio test -e native
+
+  firmware:
+    name: Firmware (${{ matrix.example }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        example:
+          - outlook_guardian
+          - max98357a_tone
+          - picotts_shallow_water
+          - picotts_app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The PicoTTS engine and its voices are a git submodule.
+          submodules: recursive
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/.cache
+            ~/.platformio/packages
+            ~/.platformio/platforms
+          key: ${{ runner.os }}-pio-esp32s3-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-esp32s3-
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+      - name: Select the example
+        # pio run cannot override a project option from the command line, and
+        # PLATFORMIO_BUILD_SRC_FILTER adds to the filter instead of replacing
+        # it, so the throwaway checkout is edited instead.
+        run: |
+          sed -i "s/^custom_example = .*/custom_example = ${{ matrix.example }}/" platformio.ini
+          grep -n "^custom_example" platformio.ini
+      - name: Build
+        run: pio run -e pioarduino_esp32s3
+      - name: Report the image size
+        run: |
+          build=.pio/build/pioarduino_esp32s3
+          app_size=$(stat -c %s "$build/firmware.bin")
+          # app0 is 10 MB in examples/outlook_guardian_16MB.csv
+          limit=$((0xA00000))
+          echo "### ${{ matrix.example }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Application image: $app_size bytes of $limit ($((100 * app_size / limit)) %)" >> "$GITHUB_STEP_SUMMARY"
+          test "$app_size" -le "$limit"
+      - name: Upload the firmware
+        if: matrix.example == 'outlook_guardian'
+        uses: actions/upload-artifact@v4
+        with:
+          name: outlook-guardian-firmware
+          path: |
+            .pio/build/pioarduino_esp32s3/firmware.bin
+            .pio/build/pioarduino_esp32s3/firmware.factory.bin
+            .pio/build/pioarduino_esp32s3/bootloader.bin
+            .pio/build/pioarduino_esp32s3/partitions.bin
+          if-no-files-found: error
+          retention-days: 30
+
+  hardware:
+    name: Board ERC and DRC
+    runs-on: ubuntu-latest
+    container:
+      image: kicad/kicad:10.0
+      options: --user root
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run ERC and DRC
+        run: python3 hardware/outlook_guardian/tools/ci_check.py
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: board-check-reports
+          path: hardware/outlook_guardian/build/*.json
+          if-no-files-found: ignore
+          retention-days: 30

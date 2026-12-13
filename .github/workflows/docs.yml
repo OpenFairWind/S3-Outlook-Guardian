@@ -24,6 +24,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y doxygen graphviz
+      # The site configuration is SensESP's. In a fork, point the URLs, the
+      # repository links and the "Edit this page" links at the fork instead.
+      - name: Adapt the site configuration to a fork
+        if: github.repository != 'SignalK/SensESP'
+        run: |
+          owner="${{ github.repository_owner }}"
+          repo="${{ github.event.repository.name }}"
+          sed -i \
+            -e "s|^url: .*|url: \"https://${owner,,}.github.io\"|" \
+            -e "s|^baseurl: .*|baseurl: \"/${repo}\"|" \
+            -e "s|^repository: .*|repository: ${{ github.repository }}|" \
+            -e "s|^gh_edit_repository: .*|gh_edit_repository: \"https://github.com/${{ github.repository }}\"|" \
+            docs/_config.yml
+          grep -E "^(url|baseurl|repository|gh_edit_repository):" docs/_config.yml
       - name: Generate class documentation
         run: |
           mkdir -p docs/generated
@@ -35,16 +49,19 @@ jobs:
       # The Pages steps below need write-scoped credentials that pull_request
       # runs (especially from forks) don't get, so on PRs we stop after the
       # build above, which already validates that doxygen and Jekyll succeed.
-      - if: github.event_name != 'pull_request'
+      # A fork deploys only once GitHub Pages is enabled for it (source:
+      # GitHub Actions) and the repository variable DEPLOY_PAGES is "true";
+      # until then the build alone runs, instead of failing on every push.
+      - if: github.event_name != 'pull_request' && (github.repository == 'SignalK/SensESP' || vars.DEPLOY_PAGES == 'true')
         uses: actions/configure-pages@v5
-      - if: github.event_name != 'pull_request'
+      - if: github.event_name != 'pull_request' && (github.repository == 'SignalK/SensESP' || vars.DEPLOY_PAGES == 'true')
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./_site
 
   deploy:
     needs: build
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && (github.repository == 'SignalK/SensESP' || vars.DEPLOY_PAGES == 'true')
     runs-on: ubuntu-latest
     environment:
       name: github-pages

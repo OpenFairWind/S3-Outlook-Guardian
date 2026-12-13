@@ -88,6 +88,15 @@ tools/route.sh    # board from the schematic and tools/placement.py, autoroute, 
 tools/fab.sh      # fabrication files into fab/
 ```
 
+To check the committed design without regenerating anything, as CI does on every push:
+
+```bash
+python3 tools/ci_check.py    # ERC and DRC; fails on errors, unconnected items, parity issues
+```
+
+It uses `kicad-cli` from the `PATH`, or the one named by `KICAD_CLI`. With Docker, the official image
+works on any host: `docker run --rm --platform linux/amd64 -v "$PWD":/project -w /project kicad/kicad:10.0 python3 tools/ci_check.py`.
+
 `route.sh` needs Java and the [Freerouting](https://github.com/freerouting/freerouting) 1.9.0 jar; set
 `FREEROUTING` to its path. Later Freerouting versions did not terminate on this board.
 
