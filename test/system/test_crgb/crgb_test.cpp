@@ -3,6 +3,8 @@
  * @brief Unit tests for CRGB color functions (gamma correction, brightness, luminance)
  */
 
+#include <Arduino.h>
+
 #include "sensesp/system/crgb.h"
 #include "unity.h"
 
@@ -103,6 +105,8 @@ void test_rgb_to_luminance_green_dominant() {
 }
 
 void setup() {
+  delay(2000);  // Allow serial connection to stabilize
+
   UNITY_BEGIN();
 
   // Gamma correction tests

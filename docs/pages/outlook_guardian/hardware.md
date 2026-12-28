@@ -55,6 +55,17 @@ The diagram shows one wire per connection. The board has several GND pins and th
 | Electrolytic capacitor, 470 µF or more, 50 V | Optional. Across the converter's input, to ride through the voltage dip when the engine is started. |
 | Electrolytic capacitor, 470 µF or more, 10 V | Optional. Across the amplifier's VIN and GND, if the device restarts or the sound crackles at high volume. |
 
+### Wi-Fi antenna
+
+The antenna is selected by the hardware, not by the firmware: the ESP32-S3 has a single radio output and there is no setting to change.
+
+| Marking on the module | Antenna |
+|-----------------------|---------|
+| ESP32-S3-WROOM-**1** | Built-in PCB antenna (the zigzag track at the end of the module). It has no connector. |
+| ESP32-S3-WROOM-**1U** | External only, on the small round U.FL/IPEX connector. Fit the antenna before powering the board: without it there is practically no reception. |
+
+For an external antenna, for example with the device in a metal enclosure, use a board with the **ESP32-S3-WROOM-1U-N16R8** module and a 2.4 GHz antenna. Some third-party boards have both a PCB antenna and a connector: on those a small resistor selects which one is used, and it has to be moved to the connector's position. See the board's schematic.
+
 ## 1.2 Wire the amplifier
 
 | Amplifier pin | Connect to |

@@ -17,6 +17,7 @@
 
 #include "sensesp/transforms/repeat.h"
 #include "sensesp/types/nullable.h"
+#include "sensesp_minimal_app_builder.h"
 #include "unity.h"
 
 using namespace sensesp;
@@ -134,6 +135,11 @@ void test_nullable_bool_tristate() {
 // and repeat_function() emits this->get().invalid() on expiry. Instantiating it
 // compiles that emit path for bool; here we also check the valid path.
 void test_repeat_expiring_bool() {
+  // RepeatExpiring schedules its repeats on the app's event loop.
+  SensESPMinimalAppBuilder builder;
+  auto sensesp_app = builder.get_app();
+  TEST_ASSERT_NOT_NULL(sensesp_app);
+
   RepeatExpiring<bool> repeat(1000, 5000);
   repeat.set(false);
   TEST_ASSERT_TRUE(repeat.get().is_valid());

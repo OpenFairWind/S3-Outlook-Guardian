@@ -231,6 +231,7 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 | Level | What is checked | How |
 |-------|-----------------|-----|
 | Host unit tests | Signal K state mapping, glob matching (including back-tracking), NMEA 2000 severity, state and identity, UTF-8 → CP437 conversion, word wrapping, speech ordering and repetition across the `millis()` wrap | `pio test -e native -f native/test_outlook_guardian` |
+| On-target framework tests | The SensESP tests in `test/system`, run on the board | `pio test -e pioarduino_esp32s3_test` |
 | Build | The application links against SensESP and all libraries for the ESP32-S3 | `pio run -e pioarduino_esp32s3` |
 | On target | Start-up, spoken welcome, web interface | Manual, on an ESP32-S3-DevKitC-1 N16R8 |
 | Board | ERC and DRC of the KiCad design | `hardware/outlook_guardian/tools/check.sh` |

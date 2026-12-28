@@ -110,6 +110,14 @@ The suite covers the Signal K state mapping, glob matching including back-tracki
 pio run -e pioarduino_esp32s3
 ```
 
+The framework's on-target tests (`test/system`) run on the board itself, connected through its native USB port:
+
+```bash
+pio test -e pioarduino_esp32s3_test
+```
+
+This environment builds the tests without the application and reports the results on the native USB port instead of UART0. The tests replace the firmware on the board, so [flash the application](building) again afterwards. The settings stored on the board are kept.
+
 A new decision rule belongs in `outlook_guardian_logic.h` together with a test, rather than inline in the application, whenever it can be expressed without Arduino types.
 
 ## Continuous integration and delivery
