@@ -53,6 +53,20 @@ void tick_for(uint32_t ms) {
   }
 }
 
+// Take the network down and return while a restart is pending. Call right after
+// constructing a watchdog with a 1 s timeout: it polls every second counted from
+// its construction, and nothing slow (such as a flash write, which can take a
+// second) may come in between. The outage starts halfway between two polls, as
+// one that starts on a poll boundary may be noticed a whole second sooner. The
+// restart is then scheduled 2 s after the construction and due at 3 s; return in
+// between.
+void start_outage_with_pending_restart(ValueProducer<NetworkState>& producer) {
+  producer.emit(WiFiState::kWifiConnectedToAP);
+  tick_for(500);
+  producer.emit(WiFiState::kWifiDisconnected);
+  tick_for(2000);
+}
+
 }  // namespace
 
 void test_watchdog_restores_persisted_timeout() {
@@ -110,12 +124,13 @@ void test_watchdog_schema_carries_bounds() {
 // fires and the test run never completes.
 void test_reconnect_cancels_pending_restart() {
   auto producer = std::make_shared<ValueProducer<NetworkState>>();
+  {
+    WiFiWatchdog cleaner(producer, 1, kConfigPath);
+    cleaner.clear();
+  }
   WiFiWatchdog watchdog(producer, 1, kConfigPath);
-  watchdog.clear();
 
-  producer->emit(WiFiState::kWifiConnectedToAP);
-  producer->emit(WiFiState::kWifiDisconnected);
-  tick_for(2200);  // restart scheduled at ~2 s, due at ~3 s
+  start_outage_with_pending_restart(*producer);
   producer->emit(WiFiState::kWifiConnectedToAP);
   tick_for(2000);
   TEST_PASS();
@@ -125,12 +140,13 @@ void test_reconnect_cancels_pending_restart() {
 // cancel the restart, since the outage no longer exceeds the timeout.
 void test_timeout_raise_cancels_pending_restart() {
   auto producer = std::make_shared<ValueProducer<NetworkState>>();
+  {
+    WiFiWatchdog cleaner(producer, 1, kConfigPath);
+    cleaner.clear();
+  }
   WiFiWatchdog watchdog(producer, 1, kConfigPath);
-  watchdog.clear();
 
-  producer->emit(WiFiState::kWifiConnectedToAP);
-  producer->emit(WiFiState::kWifiDisconnected);
-  tick_for(2200);
+  start_outage_with_pending_restart(*producer);
   TEST_ASSERT_TRUE(apply_json(watchdog, "{\"timeout_s\":600}"));
   tick_for(2000);
   TEST_PASS();

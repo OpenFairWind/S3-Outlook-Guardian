@@ -25,10 +25,11 @@ With the device on the network, this step adapts it to the vessel and its crew, 
 | Snooze time | 5 | In minutes. |
 | Speak a welcome message at startup | On | Untick to start silently. |
 | Welcome message | *(empty)* | The sentence spoken at startup. Leave it empty for the standard announcement, "Signal K Outlook Guardian active", in the chosen language. |
+| Speak a step-by-step guide until the device is set up | On | The [spoken setup guide](first_start#the-spoken-guide). Untick to set the device up without it. Takes effect at the next start. |
 
 Changes apply to the next spoken message; no restart is needed. The welcome message is heard at the next start.
 
-The language selects the voice. It does not translate: a Signal K notification written in English is read with Italian pronunciation if the language is `it-IT`. Sentences the device composes itself, which are the startup announcement and the NMEA 2000 alerts, are in the chosen language.
+The language selects the voice. It does not translate: a Signal K notification written in English is read with Italian pronunciation if the language is `it-IT`. Sentences the device composes itself, which are the startup announcement, the setup guide and the NMEA 2000 alerts, are in the chosen language.
 
 ## 4.2 Choose what is announced
 
@@ -144,6 +145,8 @@ flowchart LR
 |--------|--------|
 | Acknowledge | The alarms are no longer spoken. The LED stays lit, steady, until the conditions clear. |
 | Snooze | The alarms keep quiet for the snooze time. If they are still raised afterwards, they are spoken again. |
+
+While the [spoken setup guide](first_start#the-spoken-guide) is active and there is no alarm to react to, *Acknowledge* repeats the current step and *Snooze* stops the guide.
 
 An alarm that changes, for example from warning to alarm or with a new message, is announced again even if it had been acknowledged.
 

@@ -88,6 +88,8 @@ void test_debounce_counter_restores_persisted_ignore_interval() {
 }
 
 void setup() {
+  delay(2000);  // Allow serial connection to stabilize
+
   UNITY_BEGIN();
   RUN_TEST(test_debounce_counter_restores_persisted_ignore_interval);
   UNITY_END();

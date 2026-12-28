@@ -229,15 +229,19 @@ void test_save_networking() {
   String ap_ssid = "SensESP AP!";
   String ap_password = "thisisexcellent";
 
-  auto networking_ptr = new Networking_("/System/WiFi Settings", wifi_ssid,
-                                        wifi_password, ap_ssid, ap_password);
+  // Not the real "/System/WiFi Settings": that would overwrite the network
+  // configured on the board.
+  const String config_path = "/test/networking";
+
+  auto networking_ptr = new Networking_(config_path, wifi_ssid, wifi_password,
+                                        ap_ssid, ap_password);
 
   networking_ptr->clear();
 
   delete networking_ptr;
 
   auto networking = std::make_shared<Networking_>(
-      "/System/WiFi Settings", wifi_ssid, wifi_password, ap_ssid, ap_password);
+      config_path, wifi_ssid, wifi_password, ap_ssid, ap_password);
 
   networking->save();
 
@@ -251,6 +255,8 @@ void test_save_networking() {
                            networking->ap_settings_.ssid_.c_str());
   TEST_ASSERT_EQUAL_STRING(ap_password.c_str(),
                            networking->ap_settings_.password_.c_str());
+
+  networking->clear();
 }
 
 void test_connect_to() {
@@ -385,6 +391,8 @@ void test_weak_ptr_connect_to() {
 }
 
 void setup() {
+  delay(2000);  // Allow serial connection to stabilize
+
   esp_log_level_set("*", ESP_LOG_VERBOSE);
 
   UNITY_BEGIN();

@@ -94,6 +94,7 @@ void WiFiProvisioner::init_wifi() {
   }
 
   ESP_LOGD(__FILENAME__, "Enabling WiFi provisioner");
+  settings_changed();
 
   // Hate to do this, but Raspberry Pi AP setup is going to be much more
   // complicated with enforced WPA2. BAD Raspberry Pi! BAD!
@@ -326,8 +327,18 @@ bool WiFiProvisioner::from_json(const JsonObject& config) {
   while (client_settings_.size() < kMaxNumClientConfigs) {
     client_settings_.push_back(ClientSSIDConfig());
   }
+  settings_changed();
 
   return true;
+}
+
+void WiFiProvisioner::settings_changed() {
+  bool configured = false;
+  for (const ClientSSIDConfig& config : client_settings_) {
+    configured = configured || (config.ssid_ != "" && config.password_ != "");
+  }
+  client_configured_.store(client_enabled_ && configured);
+  settings_version_.fetch_add(1);
 }
 
 void WiFiProvisioner::reset() {

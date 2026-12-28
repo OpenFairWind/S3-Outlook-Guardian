@@ -36,6 +36,8 @@ void test_sensesp() {
 }
 
 void setup() {
+  delay(2000);  // Allow serial connection to stabilize
+
   UNITY_BEGIN();
   RUN_TEST(test_sensesp);
   // Run the same test again to ensure that the app can be torn down and

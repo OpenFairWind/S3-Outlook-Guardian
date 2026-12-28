@@ -21,6 +21,8 @@ void test_keeps_token_on_non_401() {
 }
 
 void setup() {
+  delay(2000);  // Allow serial connection to stabilize
+
   UNITY_BEGIN();
   RUN_TEST(test_clears_on_401);
   RUN_TEST(test_keeps_token_on_non_401);

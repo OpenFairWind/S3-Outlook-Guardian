@@ -5,6 +5,7 @@
 #include <DNSServer.h>
 #include <WiFi.h>
 
+#include <atomic>
 #include <memory>
 #include <vector>
 
@@ -233,6 +234,14 @@ class WiFiProvisioner : public FileSystemSaveable,
   String ssid() const { return WiFi.SSID(); }
   int rssi() const { return WiFi.RSSI(); }
 
+  /// True if the client is enabled and has the credentials of a network.
+  /// May be called from any task.
+  bool is_client_configured() const { return client_configured_.load(); }
+  /// Incremented each time the settings are loaded or changed. As changes take
+  /// effect after a restart, a value that differs from the one read at startup
+  /// means that a restart is due. May be called from any task.
+  uint32_t settings_version() const { return settings_version_.load(); }
+
   void start_wifi_scan();
   int16_t get_wifi_scan_results(std::vector<WiFiNetworkInfo>& ssid_list);
 
@@ -248,10 +257,18 @@ class WiFiProvisioner : public FileSystemSaveable,
   void start_access_point();
   void start_client_autoconnect();
 
+  // Update client_configured_ and settings_version_.
+  void settings_changed();
+
   AccessPointSettings ap_settings_;
 
   bool client_enabled_ = false;
   std::vector<ClientSSIDConfig> client_settings_;
+
+  // The settings are changed in the web server task: these can be read from
+  // any other one.
+  std::atomic<bool> client_configured_{false};
+  std::atomic<uint32_t> settings_version_{0};
 
   std::unique_ptr<DNSServer> dns_server_;
 };
