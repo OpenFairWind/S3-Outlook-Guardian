@@ -4,6 +4,7 @@
 #include <NMEA2000.h>
 #include <NMEA2000_esp32.h>
 #include <WiFi.h>
+#include <esp_mac.h>
 #include <esp_wifi.h>
 #include <Wire.h>
 #include <atomic>
@@ -14,7 +15,9 @@
 
 #include "sensesp/sensors/digital_input.h"
 #include "sensesp/signalk/signalk_listener.h"
+#include "sensesp/signalk/signalk_output.h"
 #include "sensesp/signalk/signalk_put_request.h"
+#include "sensesp/signalk/signalk_put_request_listener.h"
 #include "sensesp/system/lambda_consumer.h"
 #include "sensesp/system/max98357a.h"
 #include "sensesp/system/pico_tts.h"
@@ -100,6 +103,11 @@ using outlook_guardian::Severity;
 //   notification received. The firmware works the same without it.
 // - The language, voice, volume, repeat interval, snooze time and welcome
 //   message are set in the web UI.
+// - It publishes its status on Signal K and speaks the messages it receives
+//   there, each with its own language, voice, speed and volume. The companion
+//   plugin in signalk-plugin/ offers an API and a web application on top of
+//   this. Any number of devices can share a server: each has its own paths,
+//   named after its MAC address. An alarm goes before a message.
 // - Until it has been set up, a spoken guide leads the user through the setup
 //   step by step, from joining the device's own WiFi network to approving it
 //   on the Signal K server. An alarm goes before the guide.
@@ -114,6 +122,17 @@ struct Voice {
   int pitch;
 };
 const Voice kVoices[] = {{"Standard", 100}, {"Deep", 80}, {"High", 120}};
+constexpr int kMinSpeed = 50;
+constexpr int kMaxSpeed = 200;
+
+bool is_voice(const String& name) {
+  for (const Voice& voice : kVoices) {
+    if (name == voice.name) {
+      return true;
+    }
+  }
+  return false;
+}
 // All the languages PicoTTS supports.
 const char* const kLanguages[] = {"en-US", "en-GB", "it-IT",
                                   "de-DE", "es-ES", "fr-FR"};
@@ -156,7 +175,7 @@ class GuardianConfig : public FileSystemSaveable {
       }
     }
     voice_ = config["voice"] | voice_;
-    speed_ = constrain(config["speed"] | speed_, 50, 200);
+    speed_ = constrain(config["speed"] | speed_, kMinSpeed, kMaxSpeed);
     volume_ = constrain(config["volume"] | volume_, 0, 100);
     repeat_interval_s_ = max(config["repeat_interval"] | repeat_interval_s_, 0);
     snooze_time_min_ = max(config["snooze_time"] | snooze_time_min_, 1);
@@ -174,6 +193,9 @@ class GuardianConfig : public FileSystemSaveable {
 
   const String& language() const { return language_; }
   const std::vector<String>& languages() const { return languages_; }
+  const String& voice() const { return voice_; }
+  int speed() const { return speed_; }
+  int volume_percent() const { return volume_; }
   float volume() const { return volume_ / 100.0f; }
   uint32_t repeat_interval_ms() const { return repeat_interval_s_ * 1000UL; }
   uint32_t snooze_time_ms() const { return snooze_time_min_ * 60000UL; }
@@ -190,22 +212,22 @@ class GuardianConfig : public FileSystemSaveable {
     }
   }
 
-  // Wrap the text in the PicoTTS markup that selects the voice.
-  String markup(String text) const {
+  // Wrap the text in the PicoTTS markup that selects the voice and speed.
+  static String markup(String text, const String& voice_name, int speed) {
     // Anything that looks like a tag would be taken as markup.
     text.replace('<', ' ');
     text.replace('>', ' ');
     int pitch = 100;
     for (const Voice& voice : kVoices) {
-      if (voice_ == voice.name) {
+      if (voice_name == voice.name) {
         pitch = voice.pitch;
       }
     }
     if (pitch != 100) {
       text = "<pitch level=\"" + String(pitch) + "\">" + text + "</pitch>";
     }
-    if (speed_ != 100) {
-      text = "<speed level=\"" + String(speed_) + "\">" + text + "</speed>";
+    if (speed != 100) {
+      text = "<speed level=\"" + String(speed) + "\">" + text + "</speed>";
     }
     return text;
   }
@@ -448,7 +470,8 @@ void say(const String& text) {
   if (tts == nullptr) {
     return;  // The audio output failed to start
   }
-  tts->say(config->markup(text), config->language());
+  tts->say(GuardianConfig::markup(text, config->voice(), config->speed()),
+           config->language());
 }
 
 bool signalk_connected() {
@@ -726,18 +749,33 @@ void draw_network() {
   }
 }
 
+bool n2k_active() {
+  return n2k_message_received &&
+         millis() - n2k_message_at_ms < kN2kStreamTimeoutMs;
+}
+
 // Second line: whether the Signal K server is connected and whether there
 // is traffic on the NMEA 2000 bus.
 void draw_streams() {
-  const bool n2k_active = n2k_message_received &&
-                          millis() - n2k_message_at_ms < kN2kStreamTimeoutMs;
   display.setCursor(0, 8);
   display.print(signalk_connected() ? "SK:ON" : "SK:--");
-  print_right_aligned(n2k_active ? "N2K:ON" : "N2K:--", 8);
+  print_right_aligned(n2k_active() ? "N2K:ON" : "N2K:--", 8);
   if (tts == nullptr) {
     display.setCursor((kDisplayWidth - 6 * 8) / 2, 8);
     display.print("NO AUDIO");
   }
+}
+
+const char* latest_notification_state() {
+  const auto it = alarms.find(latest_notification.key);
+  if (it == alarms.end()) {
+    return "CLEARED";
+  }
+  const Alarm& alarm = it->second;
+  return alarm.is_acknowledged() ? "ACK"
+         : alarm.snoozed         ? "SNOOZED"
+         : !alarm.audible        ? "SILENCED"
+                                 : "ACTIVE";
 }
 
 // The rest of the screen: source, severity, state and message of the latest
@@ -751,16 +789,7 @@ void draw_latest_notification() {
   }
   display.print(latest.from_signalk ? "SK " : "N2K ");
   display.print(severity_label(latest.severity));
-  const auto it = alarms.find(latest.key);
-  const char* state = "CLEARED";
-  if (it != alarms.end()) {
-    const Alarm& alarm = it->second;
-    state = alarm.is_acknowledged() ? "ACK"
-            : alarm.snoozed         ? "SNOOZED"
-            : !alarm.audible        ? "SILENCED"
-                                    : "ACTIVE";
-  }
-  print_right_aligned(state, 21);
+  print_right_aligned(latest_notification_state(), 21);
   display.setCursor(0, 30);
   print_wrapped(to_display_text(latest.message), kDisplayMessageLines);
 }
@@ -1239,6 +1268,267 @@ void check_access_point_fallback() {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// Companion plugin: status and spoken messages over Signal K
+//
+// outlookGuardian.<id>.status   Published by the device: its state.
+// outlookGuardian.<id>.message  Published by the device: what became of the
+//   latest message. A PUT on this path speaks a message. The server routes a
+//   PUT to the client that publishes the path, so the device publishes it as
+//   soon as it is connected.
+
+static_assert(SENSESP_SK_WS_BUFFER_SIZE >= 4096,
+              "The status and the messages do not fit the websocket buffer");
+
+constexpr size_t kMaxMessages = 8;
+constexpr size_t kMaxMessageBytes = 2000;
+constexpr size_t kMaxMessageIdLength = 64;
+// The longest piece of a message spoken in one go. With its markup it must
+// fit the 256-byte input queue of PicoTTS, or the event loop would block.
+constexpr size_t kMaxMessagePieceBytes = 160;
+constexpr uint32_t kStatusCheckIntervalMs = 1000;
+// How often the status is sent even though it has not changed. The plugin
+// takes a device not heard of for longer as offline.
+constexpr uint32_t kStatusHeartbeatMs = 15000;
+constexpr size_t kMaxStatusMessageLength = 200;
+
+struct SpokenMessage {
+  String id;
+  String language;
+  String voice;
+  int speed;
+  float volume;
+  // What is left to speak
+  std::deque<String> pieces;
+  bool started = false;
+};
+
+std::deque<SpokenMessage> messages;
+SKOutputRawJson* status_output = nullptr;
+SKOutputRawJson* message_output = nullptr;
+String message_report = "{\"id\":null,\"state\":\"idle\"}";
+
+// Tell what became of a message. The latest report is sent again when the
+// server connection comes back.
+void report_message(const String& id, const char* state,
+                    const char* reason = nullptr) {
+  JsonDocument report;
+  report["id"] = id;
+  report["state"] = state;
+  if (reason != nullptr) {
+    report["reason"] = reason;
+  }
+  message_report = "";
+  serializeJson(report, message_report);
+  ESP_LOGI(__FILENAME__, "Message %s", message_report.c_str());
+  if (signalk_connected()) {
+    message_output->set(message_report);
+  }
+}
+
+// Queue a message. `value` is either the text, or an object with the `text`
+// and, optionally, `id`, `language`, `voice`, `speed` and `volume`. What is
+// left out is taken from the settings.
+void receive_message(JsonVariantConst value) {
+  String text;
+  SpokenMessage message;
+  message.language = config->language();
+  message.voice = config->voice();
+  message.speed = config->speed();
+  message.volume = -1.0f;
+  if (value.is<const char*>()) {
+    text = value.as<String>();
+  } else {
+    text = value["text"] | "";
+    message.id = String(value["id"] | "").substring(0, kMaxMessageIdLength);
+    message.language = value["language"] | message.language;
+    message.voice = value["voice"] | message.voice;
+    message.speed =
+        constrain(value["speed"] | message.speed, kMinSpeed, kMaxSpeed);
+    if (value["volume"].is<float>()) {
+      message.volume = constrain(value["volume"].as<float>(), 0, 100) / 100.0f;
+    }
+  }
+
+  if (tts == nullptr) {
+    report_message(message.id, "rejected", "no audio");
+    return;
+  }
+  if (text.length() > kMaxMessageBytes) {
+    report_message(message.id, "rejected", "text too long");
+    return;
+  }
+  if (!picotts_has_language(message.language.c_str())) {
+    report_message(message.id, "rejected", "unknown language");
+    return;
+  }
+  if (!is_voice(message.voice)) {
+    report_message(message.id, "rejected", "unknown voice");
+    return;
+  }
+  if (messages.size() >= kMaxMessages) {
+    report_message(message.id, "rejected", "queue full");
+    return;
+  }
+  for (const std::string& piece : outlook_guardian::split_speech(
+           std::string(text.c_str(), text.length()), kMaxMessagePieceBytes)) {
+    message.pieces.push_back(piece.c_str());
+  }
+  if (message.pieces.empty()) {
+    report_message(message.id, "rejected", "no text");
+    return;
+  }
+  report_message(message.id, "queued");
+  messages.push_back(std::move(message));
+}
+
+class MessageListener : public SKPutListener {
+ public:
+  MessageListener(const String& path) : SKPutListener(path) {}
+  void parse_value(const JsonObject& put) override {
+    receive_message(put["value"]);
+  }
+};
+
+// Speak the messages, one piece at a time. Call after process_alarms(): an
+// alarm that is due goes first, also in the middle of a message.
+void process_messages() {
+  if (messages.empty() || tts->is_speaking()) {
+    return;
+  }
+  SpokenMessage& message = messages.front();
+  if (message.pieces.empty()) {
+    report_message(message.id, "spoken");
+    messages.pop_front();
+    return;
+  }
+  if (!message.started) {
+    message.started = true;
+    report_message(message.id, "speaking");
+  }
+  tts->say(GuardianConfig::markup(message.pieces.front(), message.voice,
+                                  message.speed),
+           message.language, message.volume);
+  message.pieces.pop_front();
+}
+
+const char* severity_state(Severity severity) {
+  switch (severity) {
+    case Severity::kEmergency:
+      return "emergency";
+    case Severity::kAlarm:
+      return "alarm";
+    case Severity::kWarn:
+      return "warn";
+    case Severity::kAlert:
+      return "alert";
+    default:
+      return "normal";
+  }
+}
+
+void fill_status(JsonDocument& status) {
+  status["name"] = SensESPBaseApp::get_hostname();
+  status["ip"] = WiFi.localIP().toString();
+  status["audio"] = tts != nullptr;
+  status["display"] = display_found;
+  status["n2k"] = n2k_active();
+  status["speaking"] = tts != nullptr && tts->is_speaking();
+  status["queued"] = messages.size();
+
+  JsonObject speech = status["speech"].to<JsonObject>();
+  speech["language"] = config->language();
+  speech["voice"] = config->voice();
+  speech["speed"] = config->speed();
+  speech["volume"] = config->volume_percent();
+  JsonArray languages = status["languages"].to<JsonArray>();
+  for (const String& language : config->languages()) {
+    languages.add(language);
+  }
+  JsonArray voices = status["voices"].to<JsonArray>();
+  for (const Voice& voice : kVoices) {
+    voices.add(voice.name);
+  }
+
+  Severity severity = Severity::kNone;
+  size_t pending = 0;
+  for (const auto& [key, alarm] : alarms) {
+    severity = max(severity, alarm.severity);
+    pending += alarm.is_pending() ? 1 : 0;
+  }
+  JsonObject summary = status["alarms"].to<JsonObject>();
+  summary["state"] = severity_state(severity);
+  summary["raised"] = alarms.size();
+  summary["pending"] = pending;
+
+  if (latest_notification.received) {
+    JsonObject latest = status["latest"].to<JsonObject>();
+    latest["source"] = latest_notification.from_signalk ? "signalk" : "n2k";
+    latest["key"] = latest_notification.key;
+    latest["state"] = severity_state(latest_notification.severity);
+    latest["status"] = latest_notification_state();
+    // Cut between two characters, not in the middle of one.
+    const auto pieces = outlook_guardian::split_speech(
+        latest_notification.message.c_str(), kMaxStatusMessageLength);
+    latest["message"] = pieces.empty() ? std::string() : pieces.front();
+  }
+}
+
+// Send the status when it has changed, and now and then when it has not.
+void publish_status() {
+  static bool was_connected = false;
+  static uint32_t checked_at_ms = 0;
+  static uint32_t sent_at_ms = 0;
+  static String sent;
+  const uint32_t now = millis();
+  const bool connected = signalk_connected();
+  const bool reconnected = connected && !was_connected;
+  was_connected = connected;
+  if (!connected ||
+      (!reconnected && now - checked_at_ms < kStatusCheckIntervalMs)) {
+    return;
+  }
+  checked_at_ms = now;
+  if (reconnected) {
+    message_output->set(message_report);
+  }
+
+  JsonDocument status;
+  fill_status(status);
+  String current;
+  serializeJson(status, current);
+  if (!reconnected && current == sent && now - sent_at_ms < kStatusHeartbeatMs) {
+    return;
+  }
+  sent = current;
+  sent_at_ms = now;
+  // These change all the time and are only sent along.
+  status["uptime"] = now / 1000;
+  status["rssi"] = WiFi.RSSI();
+  current = "";
+  serializeJson(status, current);
+  status_output->set(current);
+}
+
+void setup_companion() {
+  uint8_t mac[6];
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  const String base =
+      String("outlookGuardian.") + outlook_guardian::device_id(mac).c_str();
+  ESP_LOGI(__FILENAME__, "Signal K paths of this device: %s", base.c_str());
+  status_output = new SKOutputRawJson(
+      base + ".status", "",
+      new SKMetadata("", "Outlook Guardian status",
+                     "State of an Outlook Guardian device"));
+  message_output = new SKOutputRawJson(
+      base + ".message", "",
+      new SKMetadata("", "Outlook Guardian message",
+                     "PUT a text, or an object with a text and voice "
+                     "parameters, to speak it",
+                     "", -1.0, true));
+  new MessageListener(base + ".message");
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // Voice-guided setup
 
 outlook_guardian::SetupGuide setup_guide;
@@ -1318,7 +1608,7 @@ outlook_guardian::SetupNames setup_names() {
 }
 
 // Speak the setup guide while there is no alarm to speak. Call after
-// process_alarms(), which goes first.
+// process_alarms() and process_messages(), which go first.
 void process_setup_guide() {
   const uint32_t now = millis();
   const bool speaking = tts != nullptr && tts->is_speaking();
@@ -1485,15 +1775,18 @@ void setup() {
 
   setup_button(ACK_BUTTON_PIN, on_acknowledge_button);
   setup_button(SNOOZE_BUTTON_PIN, on_snooze_button);
+  setup_companion();
   start_setup_guide();
 
   event_loop()->onRepeat(100, []() {
     check_alarm_source();
     raise_n2k_alarms();
     process_alarms();
+    process_messages();
     process_setup_guide();
     check_access_point_fallback();
     update_display();
+    publish_status();
   });
 }
 

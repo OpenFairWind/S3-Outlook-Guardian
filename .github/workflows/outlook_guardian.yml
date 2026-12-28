@@ -1,8 +1,9 @@
 name: Outlook Guardian CI
 
 # Checks of what this fork adds to SensESP: the host unit tests, the
-# Outlook Guardian firmware and its test programs for the ESP32-S3, and the
-# KiCad board design. The framework itself is covered by ci.yml.
+# Outlook Guardian firmware and its test programs for the ESP32-S3, the
+# companion Signal K plugin, and the KiCad board design. The framework itself
+# is covered by ci.yml.
 
 on:
   push:
@@ -38,6 +39,18 @@ jobs:
         run: pip install --upgrade platformio
       - name: Run the native test suites
         run: pio test -e native
+
+  signalk-plugin:
+    name: Signal K plugin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run the tests
+        working-directory: signalk-plugin
+        run: npm test
 
   firmware:
     name: Firmware (${{ matrix.example }})

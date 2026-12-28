@@ -90,6 +90,10 @@ For example, acknowledging `notifications.propulsion.port.temperature` sends:
 
 The Signal K server handles these requests itself; no plugin is needed. The device must have been granted read/write access. A refused request is logged on the serial console.
 
+### Status and messages
+
+Besides the notifications, the device uses two Signal K paths of its own, `outlookGuardian.<id>.status` and `outlookGuardian.<id>.message`. They serve the companion plugin and are described in [Signal K plugin](signalk_plugin#how-it-works). Messages received there are not alarms and do not enter the alarm table.
+
 ## NMEA 2000 alerts
 
 The device listens for two messages:

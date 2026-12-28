@@ -92,13 +92,17 @@ The device finds the Signal K server on the network by itself and asks it for ac
 1. Open the Signal K server's admin interface in a browser.
 2. Go to *Security → Access Requests*. A request from `outlook-guardian` is waiting.
 3. Open the request and set:
-   - *Permissions*: **Read/Write**. Read-only is enough to speak the alarms, but the acknowledge and snooze buttons would not reach the server.
+   - *Permissions*: **Read/Write**. Read-only is enough to speak the alarms, but the acknowledge and snooze buttons would not reach the server and the [companion plugin](signalk_plugin) would not see the device.
    - *Authentication timeout*: **NEVER**.
 4. Click *Approve*.
 
 Within a few seconds the device's **Status** page shows the Signal K connection as connected.
 
 If no request appears, the device did not find the server. Open the device's **Signal K** page, switch off *Automatic server discovery*, enter the server's address and port (usually 3000) by hand, save and restart.
+
+## Adding another device
+
+Every new device is called `outlook-guardian`. Before you set up a second one, rename the first on its **System** page, under *Device Name*, and restart it. See [Set up several devices](signalk_plugin#set-up-several-devices).
 
 ## Without WiFi or without a Signal K server
 

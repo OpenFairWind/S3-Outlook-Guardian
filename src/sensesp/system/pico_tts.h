@@ -100,10 +100,13 @@ class PicoTTS {
 
   /**
    * @brief Queue text to be spoken in the given language, e.g. "it-IT".
+   *
+   * @param volume Volume of this utterance alone, between 0.0 and 1.0.
+   * Negative for the volume set with `set_volume()`.
    */
-  void say(const String& text, const String& language) {
+  void say(const String& text, const String& language, float volume = -1.0f) {
     if (started_ && text.length() > 0) {
-      queue_.emplace_back(language, text);
+      queue_.push_back({language, text, volume < 0 ? -1.0f : min(volume, 1.0f)});
     }
   }
 
@@ -119,6 +122,12 @@ class PicoTTS {
   // Give up waiting for an utterance that produces no audio for this long.
   static constexpr uint32_t kSilenceTimeoutMs = 10000;
 
+  struct Utterance {
+    String language;
+    String text;
+    float volume;  // Negative for the default volume
+  };
+
   static PicoTTS*& instance() {
     static PicoTTS* instance = nullptr;
     return instance;
@@ -132,7 +141,10 @@ class PicoTTS {
     }
     self->got_samples_ = true;
     self->last_activity_ms_ = millis();
-    const int32_t gain = static_cast<int32_t>(self->volume_ * 256);
+    const int32_t gain = static_cast<int32_t>(
+        (self->utterance_volume_ < 0 ? self->volume_
+                                     : self->utterance_volume_) *
+        256);
     for (unsigned i = 0; i < count; i++) {
       samples[i] = static_cast<int16_t>((samples[i] * gain) >> 8);
     }
@@ -193,19 +205,21 @@ class PicoTTS {
     if (speaking_ || queue_.empty()) {
       return;
     }
-    auto [language, text] = std::move(queue_.front());
+    const Utterance utterance = std::move(queue_.front());
     queue_.pop_front();
-    if (!engine_running_ || language != engine_language_) {
+    if (!engine_running_ || utterance.language != engine_language_) {
       stop_engine();
-      if (!start_engine(language)) {
+      if (!start_engine(utterance.language)) {
         return;
       }
     }
+    // The synthesis task is idle here, so the volume does not change under it.
+    utterance_volume_ = utterance.volume;
     got_samples_ = false;
     last_activity_ms_ = millis();
     speaking_ = true;
     // The terminating null tells the engine to start speaking.
-    picotts_add(text.c_str(), text.length() + 1);
+    picotts_add(utterance.text.c_str(), utterance.text.length() + 1);
   }
 
   std::shared_ptr<MAX98357A> amplifier_;
@@ -213,9 +227,10 @@ class PicoTTS {
   const unsigned task_priority_;
   const int core_;
   String engine_language_;
-  std::deque<std::pair<String, String>> queue_;
+  std::deque<Utterance> queue_;
   reactesp::RepeatEvent* poll_event_ = nullptr;
   volatile float volume_ = 0.5f;
+  volatile float utterance_volume_ = -1.0f;
   volatile bool speaking_ = false;
   volatile bool got_samples_ = false;
   volatile bool engine_failed_ = false;

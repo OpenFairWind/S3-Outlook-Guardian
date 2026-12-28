@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Outlook Guardian</title>
+    <link rel="icon" href="icon.svg" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <img src="icon.svg" alt="" width="36" height="36" />
+      <h1>Outlook Guardian</h1>
+      <span id="summary"></span>
+    </header>
+    <p id="error" role="alert" hidden></p>
+    <main>
+      <section id="devices" aria-label="Devices"></section>
+      <p id="empty" hidden>
+        No Outlook Guardian has connected yet. A device appears here by itself
+        once its access request is approved with read/write permission.
+      </p>
+
+      <section class="card" aria-labelledby="speak-title">
+        <h2 id="speak-title">Speak a message</h2>
+        <form id="speak">
+          <label class="wide">Text
+            <textarea name="text" rows="2" maxlength="500" required></textarea>
+          </label>
+          <label>Device <select name="device"></select></label>
+          <label>Language <select name="language"></select></label>
+          <label>Voice <select name="voice"></select></label>
+          <label>Speed (%)
+            <input name="speed" type="number" min="50" max="200" placeholder="Device setting" />
+          </label>
+          <label>Volume (%)
+            <input name="volume" type="number" min="0" max="100" placeholder="Device setting" />
+          </label>
+          <button type="submit">Speak</button>
+        </form>
+        <ul id="messages" aria-label="Latest messages" aria-live="polite"></ul>
+      </section>
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>

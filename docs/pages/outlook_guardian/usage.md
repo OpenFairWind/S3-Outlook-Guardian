@@ -89,6 +89,8 @@ Send the same delta again with `"state": "normal"`. The LED goes off.
 2. Power the board's 5 V pin from the 5 V DC-DC converter, as described in [Power the device](hardware#power-the-device).
 3. If you wired the CAN transceiver, connect it to the NMEA 2000 bus with a drop cable.
 
+To watch the device from the Signal K server, or to make it speak from other programs, install the [Signal K plugin](signalk_plugin).
+
 The device is ready. The rest of this page describes how it behaves in daily use.
 
 ## RGB LED
@@ -177,5 +179,9 @@ If the access point is enabled in the WiFi settings, it is managed by SensESP an
 - An alarm is repeated at the configured interval until it clears or is acknowledged or snoozed.
 - Several alarms take turns, one sentence at a time. Among alarms of the same severity, a new alarm goes before a repeated one, and repeated ones go in the order they were last heard.
 - Up to 32 alarms are held at once. If more are raised, a new alarm replaces the least severe one, but only if it is more severe.
+
+## Spoken messages
+
+Other programs can make the device speak through the [Signal K plugin](signalk_plugin), each message with its own language, voice, speed and volume. A message is spoken once, is not shown on the LED or the display, and the buttons do not act on it. An alarm goes before a message, also in the middle of a long one.
 
 For exactly how each kind of notification and alert is treated, see [Alarm sources](alarm_sources).
