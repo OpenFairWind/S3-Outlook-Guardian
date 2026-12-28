@@ -4,7 +4,10 @@
 #include <NMEA2000.h>
 #include <NMEA2000_esp32.h>
 #include <WiFi.h>
+#include <esp_wifi.h>
 #include <Wire.h>
+#include <atomic>
+#include <deque>
 #include <map>
 #include <memory>
 #include <vector>
@@ -24,6 +27,8 @@
 // Pure, host-tested logic: glob matching, severity mapping, text layout and
 // the speech scheduling rules.
 #include "outlook_guardian_logic.h"
+// Pure, host-tested logic and sentences of the voice-guided setup.
+#include "outlook_guardian_setup_guide.h"
 
 using namespace sensesp;
 using outlook_guardian::Severity;
@@ -95,6 +100,9 @@ using outlook_guardian::Severity;
 //   notification received. The firmware works the same without it.
 // - The language, voice, volume, repeat interval, snooze time and welcome
 //   message are set in the web UI.
+// - Until it has been set up, a spoken guide leads the user through the setup
+//   step by step, from joining the device's own WiFi network to approving it
+//   on the Signal K server. An alarm goes before the guide.
 
 ///////////////////////////////////////////////////////////////////////////////
 // Configuration
@@ -119,7 +127,8 @@ class GuardianConfig : public FileSystemSaveable {
         languages_.push_back(language);
       }
     }
-    if (!languages_.empty()) {
+    // English, or else the first one there is.
+    if (!languages_.empty() && !picotts_has_language(language_.c_str())) {
       language_ = languages_.front();
     }
     load();
@@ -134,6 +143,8 @@ class GuardianConfig : public FileSystemSaveable {
     root["snooze_time"] = snooze_time_min_;
     root["welcome_enabled"] = welcome_enabled_;
     root["welcome_message"] = welcome_message_;
+    root["setup_guide"] = setup_guide_enabled_;
+    root["setup_done"] = setup_done_;
     return true;
   }
 
@@ -152,6 +163,9 @@ class GuardianConfig : public FileSystemSaveable {
     welcome_enabled_ = config["welcome_enabled"] | welcome_enabled_;
     welcome_message_ = config["welcome_message"] | welcome_message_;
     welcome_message_.trim();
+    setup_guide_enabled_ = config["setup_guide"] | setup_guide_enabled_;
+    // Not in the web UI
+    setup_done_ = config["setup_done"] | setup_done_;
     if (on_change_) {
       on_change_();
     }
@@ -166,6 +180,15 @@ class GuardianConfig : public FileSystemSaveable {
   bool welcome_enabled() const { return welcome_enabled_; }
   // Empty for the standard announcement in the configured language.
   const String& welcome_message() const { return welcome_message_; }
+  bool setup_guide_enabled() const { return setup_guide_enabled_; }
+  // Whether the device has been set up completely, at least once.
+  bool setup_done() const { return setup_done_; }
+  void set_setup_done() {
+    if (!setup_done_) {
+      setup_done_ = true;
+      save();
+    }
+  }
 
   // Wrap the text in the PicoTTS markup that selects the voice.
   String markup(String text) const {
@@ -199,6 +222,8 @@ class GuardianConfig : public FileSystemSaveable {
   int snooze_time_min_ = 5;
   bool welcome_enabled_ = true;
   String welcome_message_;
+  bool setup_guide_enabled_ = true;
+  bool setup_done_ = false;
   std::function<void()> on_change_;
 };
 
@@ -225,7 +250,8 @@ const String ConfigSchema(const GuardianConfig& obj) {
          R"###(,"repeat_interval":{"title":"Repeat an unacknowledged alarm every (s, 0 = speak once)","type":"integer"})###"
          R"###(,"snooze_time":{"title":"Snooze time (min)","type":"integer"})###"
          R"###(,"welcome_enabled":{"title":"Speak a welcome message at startup","type":"boolean"})###"
-         R"###(,"welcome_message":{"title":"Welcome message (empty = the standard announcement)","type":"string"}}})###";
+         R"###(,"welcome_message":{"title":"Welcome message (empty = the standard announcement)","type":"string"})###"
+         R"###(,"setup_guide":{"title":"Speak a step-by-step guide until the device is set up","type":"boolean"}}})###";
 }
 
 // Which notifications are announced, by source.
@@ -1212,6 +1238,165 @@ void check_access_point_fallback() {
   }
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// Voice-guided setup
+
+outlook_guardian::SetupGuide setup_guide;
+bool setup_guide_active = false;
+// What is left to speak of the current step, one sentence at a time.
+std::deque<String> setup_guide_sentences;
+// Version of the WiFi settings in use, i.e. those at startup
+uint32_t setup_guide_wifi_version = 0;
+// Failed attempts to join the WiFi network in a row, and why the last one
+// failed. Set in the WiFi event task.
+std::atomic<uint32_t> wifi_failures{0};
+std::atomic<uint8_t> wifi_failure_reason{0};
+
+constexpr uint32_t kSetupGuideCheckIntervalMs = 500;
+
+void start_setup_guide() {
+  const auto& wifi = sensesp_app->get_wifi_provisioner();
+  if (wifi == nullptr || !config->setup_guide_enabled()) {
+    return;
+  }
+  // Once set up, the guide speaks only if the WiFi settings are reset: a
+  // network that is down for a while must not start it.
+  if (config->setup_done() && wifi->is_client_configured()) {
+    return;
+  }
+  setup_guide_active = true;
+  setup_guide_wifi_version = wifi->settings_version();
+  WiFi.onEvent(
+      [](WiFiEvent_t event, WiFiEventInfo_t info) {
+        const uint8_t reason = info.wifi_sta_disconnected.reason;
+        if (outlook_guardian::is_wifi_failure(reason)) {
+          wifi_failure_reason = reason;
+          wifi_failures++;
+        }
+      },
+      ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  WiFi.onEvent([](WiFiEvent_t event,
+                  WiFiEventInfo_t info) { wifi_failures = 0; },
+               ARDUINO_EVENT_WIFI_STA_GOT_IP);
+}
+
+outlook_guardian::SetupFacts setup_facts() {
+  const auto& wifi = sensesp_app->get_wifi_provisioner();
+  const auto sk_client = sensesp_app->get_ws_client();
+  outlook_guardian::SetupFacts facts;
+  facts.wifi_configured = wifi->is_client_configured();
+  facts.settings_changed = wifi->settings_version() != setup_guide_wifi_version;
+  facts.wifi_connected = WiFi.isConnected();
+  facts.access_point_active = WiFi.getMode() & WIFI_MODE_AP;
+  facts.access_point_joined =
+      facts.access_point_active && WiFi.softAPgetStationNum() > 0;
+  facts.wifi_problem =
+      outlook_guardian::wifi_problem(wifi_failures, wifi_failure_reason);
+  facts.server_found = sk_client->is_server_found();
+  facts.access_pending = sk_client->is_access_request_pending();
+  facts.server_connected = sk_client->is_connected();
+  return facts;
+}
+
+outlook_guardian::SetupNames setup_names() {
+  using Password = outlook_guardian::SetupNames::Password;
+  outlook_guardian::SetupNames names;
+  names.host = SensESPBaseApp::get_hostname().c_str();
+  names.access_point = WiFi.softAPSSID().c_str();
+  wifi_config_t access_point = {};
+  if (esp_wifi_get_config(WIFI_IF_AP, &access_point) == ESP_OK) {
+    const char* password =
+        reinterpret_cast<const char*>(access_point.ap.password);
+    names.password = access_point.ap.authmode == WIFI_AUTH_OPEN
+                         ? Password::kNone
+                     : strncmp(password, kAccessPointFallbackPassword,
+                               sizeof(access_point.ap.password)) == 0
+                         ? Password::kDefault
+                         : Password::kOwn;
+  }
+  return names;
+}
+
+// Speak the setup guide while there is no alarm to speak. Call after
+// process_alarms(), which goes first.
+void process_setup_guide() {
+  const uint32_t now = millis();
+  const bool speaking = tts != nullptr && tts->is_speaking();
+
+  if (setup_guide_active) {
+    static uint32_t checked_at_ms = 0;
+    if (speaking || !setup_guide_sentences.empty()) {
+      setup_guide.speaking(now);
+    }
+    if (now - checked_at_ms >= kSetupGuideCheckIntervalMs) {
+      checked_at_ms = now;
+      outlook_guardian::SetupPrompt prompt;
+      if (setup_guide.update(setup_facts(), now, prompt)) {
+        // What is left of the previous step does not matter any more.
+        setup_guide_sentences.clear();
+        for (const std::string& sentence : outlook_guardian::setup_sentences(
+                 prompt,
+                 outlook_guardian::setup_texts_for(config->language().c_str()),
+                 setup_names())) {
+          setup_guide_sentences.push_back(sentence.c_str());
+        }
+      }
+      if (setup_guide.finished()) {
+        ESP_LOGI(__FILENAME__, "The setup is complete");
+        setup_guide_active = false;
+        config->set_setup_done();
+      }
+    }
+  }
+
+  if (setup_guide_sentences.empty() || speaking) {
+    return;
+  }
+  for (const auto& [key, alarm] : alarms) {
+    if (alarm.is_pending()) {
+      return;
+    }
+  }
+  ESP_LOGI(__FILENAME__, "Setup guide: %s",
+           setup_guide_sentences.front().c_str());
+  say(setup_guide_sentences.front());
+  setup_guide_sentences.pop_front();
+}
+
+// The buttons serve the alarms, if there is one to react to, or else the
+// setup guide.
+bool buttons_control_setup_guide() {
+  if (!setup_guide_active) {
+    return false;
+  }
+  for (const auto& [key, alarm] : alarms) {
+    if (!alarm.is_acknowledged()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void on_acknowledge_button() {
+  if (buttons_control_setup_guide()) {
+    setup_guide.repeat();
+  } else {
+    acknowledge_alarms();
+  }
+}
+
+void on_snooze_button() {
+  if (buttons_control_setup_guide()) {
+    ESP_LOGI(__FILENAME__, "Setup guide stopped with the button");
+    setup_guide_active = false;
+    setup_guide_sentences.clear();
+    setup_guide_sentences.push_back(
+        outlook_guardian::setup_texts_for(config->language().c_str()).stopped);
+  } else {
+    snooze_alarms();
+  }
+}
+
 // Call `on_press` when the push button wired between `pin` and ground is
 // pressed.
 void setup_button(uint8_t pin, void (*on_press)()) {
@@ -1298,13 +1483,15 @@ void setup() {
   nmea2000->Open();
   event_loop()->onRepeat(1, []() { nmea2000->ParseMessages(); });
 
-  setup_button(ACK_BUTTON_PIN, acknowledge_alarms);
-  setup_button(SNOOZE_BUTTON_PIN, snooze_alarms);
+  setup_button(ACK_BUTTON_PIN, on_acknowledge_button);
+  setup_button(SNOOZE_BUTTON_PIN, on_snooze_button);
+  start_setup_guide();
 
   event_loop()->onRepeat(100, []() {
     check_alarm_source();
     raise_n2k_alarms();
     process_alarms();
+    process_setup_guide();
     check_access_point_fallback();
     update_display();
   });

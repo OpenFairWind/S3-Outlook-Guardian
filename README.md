@@ -10,6 +10,7 @@ The Outlook Guardian is a talking alarm annunciator for boats: an ESP32-S3 devic
 * Shows the IP address, the WiFi mode, the stream status and the latest notification on an optional SSD1306 OLED display
 * Two push buttons acknowledge and snooze the alarms, and tell the Signal K server so
 * The Signal K notification paths and the NMEA 2000 alert types to announce, and the welcome message, are chosen in the web interface
+* A spoken guide leads through the setup step by step, from joining the WiFi network to approving the device on the Signal K server
 * Six languages (US and UK English, Italian, German, Spanish, French) with a choice of voice, speed and volume in the web interface
 * Speech is synthesized on the device with PicoTTS and played through a MAX98357A I2S amplifier; no internet connection is needed
 

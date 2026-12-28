@@ -122,6 +122,15 @@ class SKWSClient : public FileSystemSaveable,
 
   String get_connection_status();
 
+  /// @brief True once the address of a server is known, set by the user or
+  /// found by mDNS. The server may still be out of reach.
+  bool is_server_found() const { return server_found_.load(); }
+
+  /// @brief True while an access request waits for approval on the server.
+  bool is_access_request_pending() const {
+    return access_request_pending_.load();
+  }
+
   /////////////////////////////////////////////////////////
   // SK websocket connection methods
 
@@ -415,6 +424,9 @@ class SKWSClient : public FileSystemSaveable,
   // (mDNS / SSL-detect / access-request / poll legs). The dispatcher skips
   // while it is set, so at most one attempt runs at a time.
   std::atomic<bool> auth_job_running_{false};
+  // Results of the last connection attempt, for other tasks to read.
+  std::atomic<bool> server_found_{false};
+  std::atomic<bool> access_request_pending_{false};
   // Holds a handle whose detached reaper task failed to spawn (OOM); the event
   // loop retries the spawn each tick rather than reaping it synchronously (which
   // would block the loop). At most one at a time (teardown_in_progress_ defers

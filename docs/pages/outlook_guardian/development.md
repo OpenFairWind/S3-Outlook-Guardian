@@ -16,6 +16,8 @@ These notes are for maintainers who change or extend the firmware. They compleme
 | `examples/outlook_guardian.cpp` | The application |
 | `examples/outlook_guardian_logic.h` | Pure, hardware-independent logic of the application, unit tested on the host |
 | `test/native/test_outlook_guardian/` | Host unit tests of that logic |
+| `examples/outlook_guardian_setup_guide.h` | The voice-guided setup: which step to speak and when, and its sentences in every language |
+| `test/native/test_outlook_guardian_setup_guide/` | Host unit tests of the guide |
 | `examples/outlook_guardian_16MB.csv` | Flash partition table |
 | `src/sensesp/system/pico_tts.h` | `PicoTTS`: queued text-to-speech output |
 | `src/sensesp/system/max98357a.h` | `MAX98357A`: I2S amplifier driver |
@@ -102,6 +104,7 @@ The hardware-independent logic is tested on the development host:
 
 ```bash
 pio test -e native -f native/test_outlook_guardian
+pio test -e native -f native/test_outlook_guardian_setup_guide
 ```
 
 The suite covers the Signal K state mapping, glob matching including back-tracking, the NMEA 2000 severity, state and identity rules, CP437 conversion of accented and multi-byte characters, word wrapping at the display width, and the speech ordering and repetition rules across the wrap of `millis()`. To compile-check the whole application, build it:

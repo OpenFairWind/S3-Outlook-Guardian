@@ -972,6 +972,7 @@ void SKWSClient::connect() {
 void SKWSClient::connect_worker(void* arg) {
   auto* self = static_cast<SKWSClient*>(arg);
   self->run_connect_attempt();
+  self->access_request_pending_.store(!self->polling_href_.isEmpty());
   self->auth_job_running_.store(false);
   vTaskDelete(nullptr);
 }
@@ -993,7 +994,9 @@ void SKWSClient::run_connect_attempt() {
     this->server_port_ = this->conf_server_port_;
   }
 
-  if (!this->server_address_.isEmpty() && this->server_port_ > 0) {
+  this->server_found_.store(!this->server_address_.isEmpty() &&
+                            this->server_port_ > 0);
+  if (this->server_found_.load()) {
     ESP_LOGD(__FILENAME__,
              "Websocket is connecting to Signal K server on address %s:%d",
              this->server_address_.c_str(), this->server_port_);

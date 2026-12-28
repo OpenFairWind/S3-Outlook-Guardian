@@ -27,8 +27,8 @@ flowchart TB
     NKH["NMEA 2000<br/>adapter"]
     PRES["LED / OLED<br/>presenters"]
   end
-  subgraph L3["Pure logic — examples/outlook_guardian_logic.h"]
-    LOGIC["glob matching · severity maps · alert identity ·<br/>speech ordering · UTF-8→CP437 · word wrap"]
+  subgraph L3["Pure logic — examples/outlook_guardian_logic.h, outlook_guardian_setup_guide.h"]
+    LOGIC["glob matching · severity maps · alert identity ·<br/>speech ordering · UTF-8→CP437 · word wrap ·<br/>setup guide"]
   end
   subgraph L2["Framework and drivers"]
     direction LR
@@ -46,7 +46,7 @@ flowchart TB
   L2 --> L1
 ```
 
-The **pure-logic layer** deserves a note. Every decision that can be expressed without hardware — whether a notification path matches a subscription pattern, which of two alarms is spoken first, how an NMEA 2000 alert is identified, how a message is laid out on a 21-column display — is isolated in a header that depends only on the C++ standard library. This makes the most error-prone part of the firmware verifiable on a development host, without a device, as part of the ordinary test suite (see [§9](#9-verification)).
+The **pure-logic layer** deserves a note. Every decision that can be expressed without hardware — whether a notification path matches a subscription pattern, which of two alarms is spoken first, how an NMEA 2000 alert is identified, how a message is laid out on a 21-column display — is isolated in headers that depend only on the C++ standard library. This makes the most error-prone part of the firmware verifiable on a development host, without a device, as part of the ordinary test suite (see [§9](#9-verification)).
 
 ## 2. The alarm model
 
@@ -184,6 +184,12 @@ flowchart TD
 
 The order has two intended properties. Within a severity class it is a round-robin, so no alarm of that class is starved. Across classes it is a strict priority, so a persistent emergency *does* pre-empt lower classes indefinitely — the desired behaviour for an annunciator, where a lesser alarm must not interrupt the announcement of a greater one. All time comparisons use unsigned modular arithmetic on `millis()`, so the scheduler remains correct across the counter's wrap after 49.7 days of uptime, a realistic duration on a cruising vessel.
 
+### The setup guide
+
+Until the device has been set up once, a spoken guide leads the user through the setup. Twice a second the application collects what it can observe: whether WiFi credentials are stored, whether a phone is on the access point, why the last attempt to join the network failed, and the state of the Signal K access request. `setup_step()` derives the current step from these facts alone, so the guide follows the user whatever order things happen in, also across the restart in the middle. `SetupGuide` decides when to speak: on a new step or problem once it has lasted two seconds, and again every minute, up to five times.
+
+The guide has the lowest priority. Its instructions are queued one sentence at a time, and only while no alarm is waiting to be spoken, so an alarm is delayed by one sentence at most.
+
 ## 7. Concurrency model
 
 The firmware uses two execution contexts and confines all shared mutable state to one of them.
@@ -231,6 +237,7 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 | Level | What is checked | How |
 |-------|-----------------|-----|
 | Host unit tests | Signal K state mapping, glob matching (including back-tracking), NMEA 2000 severity, state and identity, UTF-8 → CP437 conversion, word wrapping, speech ordering and repetition across the `millis()` wrap | `pio test -e native -f native/test_outlook_guardian` |
+| Host unit tests | Setup guide: the order of the steps, wrong password and missing network or server, repetition, sentences in every language | `pio test -e native -f native/test_outlook_guardian_setup_guide` |
 | On-target framework tests | The SensESP tests in `test/system`, run on the board | `pio test -e pioarduino_esp32s3_test` |
 | Build | The application links against SensESP and all libraries for the ESP32-S3 | `pio run -e pioarduino_esp32s3` |
 | On target | Start-up, spoken welcome, web interface | Manual, on an ESP32-S3-DevKitC-1 N16R8 |
