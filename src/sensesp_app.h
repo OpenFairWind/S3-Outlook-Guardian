@@ -301,6 +301,11 @@ class SensESPApp : public SensESPBaseApp {
       captive_portal_ap_ip = wifi_provisioner_->soft_ap_ip();
     }
 
+    // Create the MDNS discovery object. This must come before the HTTP server
+    // and the websocket client: all of them start on the event loop in creation
+    // order, and services can only be announced once the responder is running.
+    mdns_discovery_ = std::make_shared<MDNSDiscovery>();
+
     // create the HTTP server
     this->http_server_ = std::make_shared<HTTPServer>();
     this->http_server_->set_captive_portal(captive_portal_enabled,
@@ -347,9 +352,6 @@ class SensESPApp : public SensESPBaseApp {
         &system_status_controller_->get_wifi_state_consumer());
     this->ws_client_->connect_to(
         &system_status_controller_->get_ws_connection_state_consumer());
-
-    // create the MDNS discovery object
-    mdns_discovery_ = std::make_shared<MDNSDiscovery>();
 
     // create a system status led and connect it
 
