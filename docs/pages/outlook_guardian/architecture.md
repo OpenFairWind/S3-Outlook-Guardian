@@ -158,7 +158,7 @@ sequenceDiagram
   OG->>SK: PUT notifications.bilge.method = []
 ```
 
-A snooze is a *temporary* change of shared state and must not outlive its purpose. The value of `method` before the snooze is therefore remembered and written back both when the snooze time elapses and when the alarm changes while snoozed — otherwise a deteriorating condition could remain silent on every device on board. On NMEA 2000 the device is a listen-only node; operator actions there are local to the device.
+A snooze is a *temporary* change of shared state and must not outlive its purpose. The value of `method` before the snooze is therefore remembered and written back both when the snooze time elapses and when the alarm changes while snoozed — otherwise a deteriorating condition could remain silent on every device on board. It is not written back if another device has acknowledged the alarm meanwhile, and a snooze is kept while the server connection is down, to be undone after it. On NMEA 2000 the device is a listen-only node; operator actions there are local to the device.
 
 ## 6. Speech scheduling
 
@@ -183,11 +183,13 @@ flowchart TD
   G --> Z
 ```
 
+A long alarm is spoken in pieces of at most 160 bytes, like the [messages](#messages). Between two pieces the scheduler drops the rest if the alarm has cleared, changed or been answered, or if a more severe alarm is due. The interrupted alarm is then spoken again from the start. An alarm of the same severity waits for the end of the current one.
+
 The order has two intended properties. Within a severity class it is a round-robin, so no alarm of that class is starved. Across classes it is a strict priority, so a persistent emergency *does* pre-empt lower classes indefinitely — the desired behaviour for an annunciator, where a lesser alarm must not interrupt the announcement of a greater one. All time comparisons use unsigned modular arithmetic on `millis()`, so the scheduler remains correct across the counter's wrap after 49.7 days of uptime, a realistic duration on a cruising vessel.
 
 ### Messages
 
-Messages sent by other programs (see [§7](#7-companion-plugin)) wait in a queue of their own, of eight entries. Each is split into pieces of at most 160 bytes, at the end of a sentence where possible. A piece is spoken only when the engine is idle after the alarm scheduler has run, so an alarm that is due waits for one piece at most, and the message continues after it. The limit also keeps a piece and its markup within the 256-byte input queue of PicoTTS, beyond which the event loop would block.
+Messages sent by other programs (see [§7](#7-companion-plugin)) wait in a queue of their own, of eight entries. Each is split into pieces of at most 160 bytes, at the end of a sentence where possible. A piece is spoken only when the engine is idle after the alarm scheduler has run, so an alarm that is due waits for one piece at most, and the message continues after it. The limit also keeps a piece and its markup within the 256-byte input queue of PicoTTS, beyond which the event loop would block while it speaks.
 
 Language, voice and speed travel with each utterance as an engine language and markup. The volume is a property of the utterance in the `PicoTTS` queue, applied while its samples are played, so it does not affect the sentence before or after it.
 
@@ -244,7 +246,7 @@ flowchart LR
   SYN -- "DMA" --> I2S[(I2S FIFO)]
 ```
 
-The alarm table, the correlation table, the message queue, the configuration objects and the display are touched exclusively from the event loop, so they need no locking. The synthesis task communicates with the event loop only through the engine's own input queue and a handful of single-word `volatile` flags, each written by one side and read by the other. Synthesis, which is CPU-intensive and blocks on the I2S DMA, therefore never delays the reception of alarms or the response to a button.
+The alarm table, the correlation table, the message queue and the display are touched exclusively from the event loop, so they need no locking. The speech settings are also changed by the web server, in its own task, and are guarded by a mutex. The synthesis task communicates with the event loop only through the engine's own input queue and a handful of single-word `volatile` flags, each written by one side and read by the other. Synthesis, which is CPU-intensive and blocks on the I2S DMA, therefore never delays the reception of alarms or the response to a button.
 
 ## 9. Resource budget
 
@@ -283,8 +285,9 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 | Failure | Detection | Effect | Mitigation |
 |---------|-----------|--------|------------|
 | I2S or PicoTTS fails to start (e.g. no PSRAM) | Return value at start-up | No speech | LED shows a distinctive double red flash; display shows `NO AUDIO`; alarms still shown and buttons still work |
-| PicoTTS stops on an internal error | Error callback | Current sentence lost | Engine restarted on the next utterance |
-| Engine produces no audio for an utterance | 10 s watchdog in the queue | Sentence skipped | Scheduler moves on; the alarm is repeated later |
+| PicoTTS stops on an internal error | Error callback, from `picotts_task_ended()` in `lib/picotts` | Current sentence lost | Engine restarted on the next utterance |
+| Text longer than the 260-byte input buffer of the engine | Buffer full | None | The text is synthesized as it is taken in, by `picotts_put_text()` in `lib/picotts`. Upstream would wait forever, until the task watchdog restarts the device |
+| Engine produces no audio for an utterance | 10 s watchdog in the queue | Sentence skipped | Engine restarted, scheduler moves on; the alarm is repeated later |
 | Amplifier or speaker disconnected | Not detectable (the amplifier has no feedback path) | Silence | Redundant LED and display channels |
 | Signal K server unreachable | WebSocket state | Signal K alarms lost | Automatic fallback to NMEA 2000 ([§3](#3-arbitration-between-sources)) |
 | Configured Wi-Fi unavailable or wrong password | No station connection for 60 s | Web interface unreachable | Fallback access point, closed again 60 s after the station link returns and no client is attached |
@@ -295,6 +298,7 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 ## 12. Limitations and future work
 
 - **No acknowledgement on NMEA 2000.** The device is listen-only; transmitting PGN 126984 *Alert Response* would let the buttons act on bus-level equipment, at the price of claiming an address and certifying behaviour on the bus.
+- **A snooze does not survive a restart.** If the device restarts while a Signal K alarm is snoozed, the notification stays silenced on the server until its source changes it.
 - **No delivery confirmation for audio.** A passive amplifier cannot report a broken speaker. A current-sense resistor or a microphone loop-back would close this gap on a future board revision.
 - **Pronunciation, not translation.** The device speaks Signal K messages with the pronunciation of the configured language; it does not translate them.
 - **No standardised alert management.** The behaviour is inspired by, but not certified against, bridge alert management practice (IEC 62923). It is an aid to the watchkeeper, not a substitute for type-approved alarm systems.

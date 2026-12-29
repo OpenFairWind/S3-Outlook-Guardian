@@ -240,6 +240,30 @@ void test_split_speech_keeps_characters_whole(void) {
   TEST_ASSERT_EQUAL_STRING("\xc3\xa9", pieces[2].c_str());
 }
 
+void test_notification_words(void) {
+  TEST_ASSERT_EQUAL_STRING(
+      "propulsion port oil pressure",
+      notification_words("notifications.propulsion.port.oilPressure").c_str());
+  TEST_ASSERT_EQUAL_STRING("mob", notification_words("mob").c_str());
+  TEST_ASSERT_EQUAL_STRING(
+      "navigation GNSS lost",
+      notification_words("notifications.navigation.GNSS.lost").c_str());
+  TEST_ASSERT_EQUAL_STRING(
+      "tank 1 level", notification_words("notifications.tank-1_level").c_str());
+  TEST_ASSERT_EQUAL_STRING("", notification_words("notifications.").c_str());
+}
+
+void test_continues_alarm(void) {
+  TEST_ASSERT_TRUE(continues_alarm(true, Severity::kAlarm, Severity::kNone));
+  TEST_ASSERT_TRUE(continues_alarm(true, Severity::kAlarm, Severity::kWarn));
+  // Another one just as severe waits for the end of this one.
+  TEST_ASSERT_TRUE(continues_alarm(true, Severity::kAlarm, Severity::kAlarm));
+  TEST_ASSERT_FALSE(
+      continues_alarm(true, Severity::kAlarm, Severity::kEmergency));
+  // Acknowledged, snoozed, changed or silenced meanwhile
+  TEST_ASSERT_FALSE(continues_alarm(false, Severity::kAlarm, Severity::kNone));
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_signalk_states);
@@ -264,6 +288,8 @@ int main(int argc, char** argv) {
   RUN_TEST(test_speech_due);
   RUN_TEST(test_capitalize);
   RUN_TEST(test_device_id);
+  RUN_TEST(test_notification_words);
+  RUN_TEST(test_continues_alarm);
   RUN_TEST(test_split_speech_short);
   RUN_TEST(test_split_speech_at_sentences);
   RUN_TEST(test_split_speech_keeps_characters_whole);
