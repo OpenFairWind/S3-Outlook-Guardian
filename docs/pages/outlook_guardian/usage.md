@@ -176,6 +176,7 @@ If the access point is enabled in the WiFi settings, it is managed by SensESP an
 ## How alarms are spoken
 
 - The most severe alarm is spoken first.
+- A Signal K notification without a message is announced by its severity and its path, e.g. "Alarm. propulsion port oil pressure."
 - An alarm is repeated at the configured interval until it clears or is acknowledged or snoozed.
 - A long alarm is spoken in pieces. A more severe alarm interrupts it between two pieces, and so do the buttons.
 - Several alarms take turns, one at a time. Among alarms of the same severity, a new alarm goes before a repeated one, and repeated ones go in the order they were last heard.

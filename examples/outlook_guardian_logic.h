@@ -39,6 +39,35 @@ inline Severity signalk_state_severity(const std::string& state) {
   return Severity::kNone;
 }
 
+// The path of a notification in words, to announce one that has no message:
+// "notifications.propulsion.port.oilPressure" is "propulsion port oil
+// pressure".
+inline std::string notification_words(const std::string& path) {
+  const std::string prefix = "notifications.";
+  std::string words;
+  for (size_t i = path.rfind(prefix, 0) == 0 ? prefix.size() : 0;
+       i < path.size(); i++) {
+    const char c = path[i];
+    if (c == '.' || c == '-' || c == '_') {
+      words += ' ';
+    } else if (c >= 'A' && c <= 'Z') {
+      // A new word, unless it continues an abbreviation such as "GNSS".
+      const char last = i > 0 ? path[i - 1] : '.';
+      if (last >= 'a' && last <= 'z') {
+        words += ' ';
+        const bool abbreviation =
+            i + 1 < path.size() && path[i + 1] >= 'A' && path[i + 1] <= 'Z';
+        words += abbreviation ? c : static_cast<char>(c - 'A' + 'a');
+      } else {
+        words += c;
+      }
+    } else {
+      words += c;
+    }
+  }
+  return words;
+}
+
 // The identifier of a device on Signal K, unique without any configuration:
 // "og" and the last three bytes of the MAC address of its WiFi interface.
 inline std::string device_id(const uint8_t mac[6]) {

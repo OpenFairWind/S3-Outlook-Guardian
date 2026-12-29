@@ -161,7 +161,7 @@ class PicoTTS {
     }
   }
 
-  // Called from the PicoTTS task right before it exits on an error.
+  // Called from the PicoTTS task when it stops on an error.
   static void on_error() {
     PicoTTS* self = instance();
     if (self != nullptr) {
@@ -188,6 +188,7 @@ class PicoTTS {
       picotts_shutdown();
       engine_running_ = false;
     }
+    engine_failed_ = false;
     speaking_ = false;
   }
 
@@ -199,8 +200,9 @@ class PicoTTS {
       stop_engine();
     }
     if (speaking_ && millis() - last_activity_ms_ > kSilenceTimeoutMs) {
+      // Restart the engine, in case it still holds some of the text.
       ESP_LOGW(__FILENAME__, "No audio from PicoTTS, skipping utterance");
-      speaking_ = false;
+      stop_engine();
     }
     if (speaking_ || queue_.empty()) {
       return;

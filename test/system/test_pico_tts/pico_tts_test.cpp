@@ -6,6 +6,9 @@
  * esp-picotts used to wait forever for room in that buffer instead of
  * synthesizing what was in it, until the task watchdog restarted the device.
  *
+ * An error of the engine used to go unnoticed, which left the device without
+ * a voice. The PICOTTS_FAULT_INJECTION build flag allows causing one.
+ *
  * The tests need no amplifier: they count the samples.
  */
 
@@ -13,12 +16,19 @@
 
 #include "unity.h"
 
-#if CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32S3 && defined(PICOTTS_FAULT_INJECTION)
 
 #include <picotts.h>
 
 #include <atomic>
 #include <string>
+
+#include "sensesp/system/pico_tts.h"
+#include "sensesp_minimal_app_builder.h"
+
+using namespace sensesp;
+
+extern "C" volatile bool picotts_inject_failure;
 
 static const std::string kSentence = "Bilge water is high in the engine room. ";
 static const std::string kWords = "water in the engine room and ";
@@ -78,8 +88,62 @@ void test_long_text_without_sentence_ends() { check_repeated(kWords, 10); }
 
 void test_short_text_after_long_ones() { check_repeated(kSentence, 2); }
 
+static std::atomic<bool> failed{false};
+
+void test_error_is_reported() {
+  picotts_set_error_notify([]() { failed = true; });
+  picotts_inject_failure = true;
+  // More than the input queue holds: it must not block here.
+  const std::string text = repeat(kSentence, 9);
+  picotts_add(text.c_str(), text.size() + 1);
+  delay(500);
+  TEST_ASSERT_TRUE(failed);
+  picotts_shutdown();
+  TEST_ASSERT_TRUE(picotts_init(2, on_samples, 0));
+  TEST_ASSERT_GREATER_THAN_UINT32(0, speak(kSentence));
+  picotts_shutdown();
+}
+
+// Gives access to what the application cannot see. The amplifier is not
+// started, so nothing is heard.
+class TestTTS : public PicoTTS {
+ public:
+  TestTTS() : PicoTTS(std::make_shared<MAX98357A>(5, 4, 6), "en-US") {}
+
+  // Whether the text was spoken, rather than skipped.
+  bool speaks(const char* text) {
+    got_samples_ = false;
+    say(text);
+    const uint32_t start = millis();
+    while (is_speaking() && millis() - start < 20000) {
+      event_loop()->tick();
+      delay(1);
+    }
+    return !is_speaking() && got_samples_;
+  }
+};
+
+void test_recovers_from_an_error() {
+  TestTTS tts;
+  TEST_ASSERT_TRUE(tts.begin());
+  TEST_ASSERT_TRUE(tts.speaks("One."));
+  picotts_inject_failure = true;
+  TEST_ASSERT_FALSE(tts.speaks("Two."));
+  TEST_ASSERT_TRUE(tts.speaks("Three."));
+}
+
+void test_recovers_from_a_text_without_sound() {
+  TestTTS tts;
+  TEST_ASSERT_TRUE(tts.begin());
+  TEST_ASSERT_FALSE(tts.speaks(" "));
+  TEST_ASSERT_TRUE(tts.speaks("One."));
+}
+
 void setup() {
   delay(2000);
+  // PicoTTS runs on the event loop of the application.
+  SensESPMinimalAppBuilder builder;
+  auto app = builder.get_app();
   UNITY_BEGIN();
   picotts_set_idle_notify(on_idle);
   if (!picotts_init(2, on_samples, 0)) {
@@ -89,6 +153,9 @@ void setup() {
   RUN_TEST(test_text_longer_than_the_buffers);
   RUN_TEST(test_long_text_without_sentence_ends);
   RUN_TEST(test_short_text_after_long_ones);
+  RUN_TEST(test_error_is_reported);
+  RUN_TEST(test_recovers_from_an_error);
+  RUN_TEST(test_recovers_from_a_text_without_sound);
   UNITY_END();
 }
 

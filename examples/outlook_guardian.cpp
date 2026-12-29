@@ -11,6 +11,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include "sensesp/sensors/digital_input.h"
@@ -137,6 +138,8 @@ bool is_voice(const String& name) {
 const char* const kLanguages[] = {"en-US", "en-GB", "it-IT",
                                   "de-DE", "es-ES", "fr-FR"};
 
+// The web server changes the settings in its own task while the event loop
+// uses them: the mutex guards the strings, which are returned as copies.
 class GuardianConfig : public FileSystemSaveable {
  public:
   GuardianConfig(const String& config_path) : FileSystemSaveable(config_path) {
@@ -154,6 +157,7 @@ class GuardianConfig : public FileSystemSaveable {
   }
 
   bool to_json(JsonObject& root) override {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     root["language"] = language_;
     root["voice"] = voice_;
     root["speed"] = speed_;
@@ -168,6 +172,7 @@ class GuardianConfig : public FileSystemSaveable {
   }
 
   bool from_json(const JsonObject& config) override {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const String language = config["language"] | language_;
     for (const String& available : languages_) {
       if (available == language) {
@@ -191,9 +196,9 @@ class GuardianConfig : public FileSystemSaveable {
     return true;
   }
 
-  const String& language() const { return language_; }
+  String language() const { return locked(language_); }
   const std::vector<String>& languages() const { return languages_; }
-  const String& voice() const { return voice_; }
+  String voice() const { return locked(voice_); }
   int speed() const { return speed_; }
   int volume_percent() const { return volume_; }
   float volume() const { return volume_ / 100.0f; }
@@ -201,7 +206,7 @@ class GuardianConfig : public FileSystemSaveable {
   uint32_t snooze_time_ms() const { return snooze_time_min_ * 60000UL; }
   bool welcome_enabled() const { return welcome_enabled_; }
   // Empty for the standard announcement in the configured language.
-  const String& welcome_message() const { return welcome_message_; }
+  String welcome_message() const { return locked(welcome_message_); }
   bool setup_guide_enabled() const { return setup_guide_enabled_; }
   // Whether the device has been set up completely, at least once.
   bool setup_done() const { return setup_done_; }
@@ -235,6 +240,12 @@ class GuardianConfig : public FileSystemSaveable {
   void on_change(std::function<void()> callback) { on_change_ = callback; }
 
  protected:
+  String locked(const String& text) const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    return text;
+  }
+
+  mutable std::recursive_mutex mutex_;
   std::vector<String> languages_;
   String language_ = "en-US";
   String voice_ = kVoices[0].name;
@@ -533,7 +544,23 @@ struct LatestNotification {
 };
 LatestNotification latest_notification;
 
+// The snoozed Signal K alarms while the server is not connected. A snooze
+// changes the notification on the server, so it must not be forgotten: the
+// notification would stay silent for good.
+std::map<String, Alarm> snoozed_offline;
+
 void put_notification_method(const String& path, const String& method);
+
+// Undo what a snooze did to the notification on the server, unless another
+// device has acknowledged it meanwhile.
+void restore_notification_method(const String& path, const Alarm& alarm,
+                                 bool remote_acknowledged) {
+  if (alarm.snoozed && alarm.from_signalk && !remote_acknowledged) {
+    put_notification_method(path, alarm.method_before_snooze.length() > 0
+                                      ? alarm.method_before_snooze
+                                      : "[\"visual\",\"sound\"]");
+  }
+}
 
 // Make room in a full alarm table for an alarm of the given severity by
 // dropping the least severe one, if it is less severe. A table full of
@@ -551,6 +578,8 @@ bool make_room_for(Severity severity) {
   }
   ESP_LOGW(__FILENAME__, "Alarm table full: dropping %s",
            victim->first.c_str());
+  restore_notification_method(victim->first, victim->second,
+                              victim->second.remote_acknowledged);
   alarms.erase(victim);
   return true;
 }
@@ -565,19 +594,20 @@ void raise_alarm(const String& key, bool from_signalk, Severity severity,
       return;
     }
     it = alarms.emplace(key, Alarm{}).first;
+    const auto snoozed = snoozed_offline.find(key);
+    if (snoozed != snoozed_offline.end()) {
+      it->second = snoozed->second;
+      snoozed_offline.erase(snoozed);
+    }
   }
   Alarm& alarm = it->second;
   if (alarm.severity != severity || alarm.message != message) {
     // New or changed: announce it again, whatever was done about it before.
     ESP_LOGI(__FILENAME__, "Alarm %s: %s", key.c_str(), message.c_str());
-    if (alarm.snoozed && alarm.from_signalk) {
-      // The snooze told the server to stop sounding the notification. The
-      // snooze is over now, so undo that, or the changed alarm would stay
-      // silent on every device.
-      put_notification_method(key, alarm.method_before_snooze.length() > 0
-                                       ? alarm.method_before_snooze
-                                       : "[\"visual\",\"sound\"]");
-    }
+    // The snooze told the server to stop sounding the notification. The
+    // snooze is over now, so undo that, or the changed alarm would stay
+    // silent on every device.
+    restore_notification_method(key, alarm, remote_acknowledged);
     alarm.spoken = false;
     alarm.acknowledged = false;
     alarm.snoozed = false;
@@ -592,6 +622,14 @@ void raise_alarm(const String& key, bool from_signalk, Severity severity,
 }
 
 void clear_alarms(bool from_signalk) {
+  if (from_signalk) {
+    for (const auto& [key, alarm] : alarms) {
+      if (alarm.from_signalk && alarm.snoozed &&
+          snoozed_offline.size() < kMaxAlarms) {
+        snoozed_offline[key] = alarm;
+      }
+    }
+  }
   for (auto it = alarms.begin(); it != alarms.end();) {
     it = it->second.from_signalk == from_signalk ? alarms.erase(it) : ++it;
   }
@@ -690,13 +728,9 @@ void process_alarms() {
 
   for (auto& [key, alarm] : alarms) {
     if (alarm.snoozed && now - alarm.snoozed_at_ms > config->snooze_time_ms()) {
+      restore_notification_method(key, alarm, alarm.remote_acknowledged);
       alarm.snoozed = false;
       alarm.spoken = false;
-      if (alarm.from_signalk) {
-        put_notification_method(key, alarm.method_before_snooze.length() > 0
-                                         ? alarm.method_before_snooze
-                                         : "[\"visual\",\"sound\"]");
-      }
     }
     led_severity = max(led_severity, alarm.severity);
     pending = pending || alarm.is_pending();
@@ -933,12 +967,15 @@ bool json_array_contains(JsonVariantConst array, const char* text) {
   return false;
 }
 
+String compose_sk_alarm_message(const String& path, Severity severity);
+
 void handle_sk_notification(const String& path, JsonVariantConst value) {
   const Severity severity =
       outlook_guardian::signalk_state_severity(value["state"] | "");
   if (severity == Severity::kNone) {
     // Removed (null value), or back to "normal" or "nominal".
     alarms.erase(path);
+    snoozed_offline.erase(path);
     return;
   }
   // `method` says how to indicate the alarm. Other devices acknowledge it
@@ -954,8 +991,14 @@ void handle_sk_notification(const String& path, JsonVariantConst value) {
   if (has_method) {
     serializeJson(method, method_json);
   }
-  raise_alarm(path, true, severity, value["message"] | "",
-              audible, acknowledged, method_json);
+  String message = value["message"] | "";
+  message.trim();
+  if (message.length() == 0) {
+    // The message is optional, but the alarm must be heard all the same.
+    message = compose_sk_alarm_message(path, severity);
+  }
+  raise_alarm(path, true, severity, message, audible, acknowledged,
+              method_json);
 }
 
 // Subscribes to one of the configured notification paths, which may contain
@@ -1100,6 +1143,19 @@ const Phrases& phrases() {
     }
   }
   return kPhrases[0];
+}
+
+// Announce a Signal K notification that has no message by its path, e.g.
+// "Alarm. propulsion port oil pressure."
+String compose_sk_alarm_message(const String& path, Severity severity) {
+  const Phrases& words = phrases();
+  const char* type = severity == Severity::kEmergency ? words.emergency_alarm
+                     : severity == Severity::kAlarm   ? words.alarm
+                     : severity == Severity::kWarn    ? words.warning
+                                                      : words.alert;
+  return String((outlook_guardian::capitalize(type) + ". " +
+                 outlook_guardian::notification_words(path.c_str()) + ".")
+                    .c_str());
 }
 
 // Compose the sentence to speak in the configured language, e.g.

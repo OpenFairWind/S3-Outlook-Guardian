@@ -130,7 +130,7 @@ The framework's on-target tests (`test/system`) run on the board itself, connect
 pio test -e pioarduino_esp32s3_test
 ```
 
-This environment builds the tests without the application and reports the results on the native USB port instead of UART0. The tests replace the firmware on the board, so [flash the application](building) again afterwards. The settings stored on the board are kept. `system/test_pico_tts` speaks texts longer than the buffers of the speech engine and takes about a minute; it needs no amplifier.
+This environment builds the tests without the application and reports the results on the native USB port instead of UART0. The tests replace the firmware on the board, so [flash the application](building) again afterwards. The settings stored on the board are kept. `system/test_pico_tts` speaks texts longer than the buffers of the speech engine and takes about a minute; it needs no amplifier. It also makes the engine fail, through the `PICOTTS_FAULT_INJECTION` build flag of this environment, to check that the speech recovers.
 
 A new decision rule belongs in `outlook_guardian_logic.h` together with a test, rather than inline in the application, whenever it can be expressed without Arduino types.
 
