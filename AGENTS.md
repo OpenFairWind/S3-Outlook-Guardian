@@ -3,8 +3,9 @@
 Guidance for AI coding agents working in this repository. Human contributor
 docs live in [`docs/pages/contributing_code/index.md`](docs/pages/contributing_code/index.md);
 the human release guide is [`RELEASE_PROCESS.md`](RELEASE_PROCESS.md). This file
-currently covers the release workflow, where the agent-specific mechanics differ
-enough from the human steps to be worth writing down.
+covers the Outlook Guardian application and its Signal K plugin, which this fork
+adds to SensESP, and the release workflow, where the agent-specific mechanics
+differ enough from the human steps to be worth writing down.
 
 > **Building firmware _with_ SensESP, rather than developing the framework?**
 > The [SensESP Workspace](https://github.com/hatlabs/SensESP-workspace) is a more
@@ -35,7 +36,56 @@ includes and uses it, then build it with
 `pio test -e pioarduino_esp32 -f "system/<name>" --without-testing --without-uploading`
 (`[PASSED]` on such a run means it compiled and linked; nothing ran on a device).
 
+## Outlook Guardian
+
+This fork adds a talking alarm annunciator to SensESP. Its documentation is in
+`docs/pages/outlook_guardian/`; start with `development.md` for the code and
+`architecture.md` for the reasons behind it.
+
+| Path | Contents |
+|------|----------|
+| `examples/outlook_guardian.cpp` | The ESP32-S3 firmware |
+| `examples/outlook_guardian_logic.h`, `examples/outlook_guardian_setup_guide.h` | Pure logic without Arduino types, tested on the host |
+| `signalk-plugin/` | Companion Signal K server plugin: HTTP API and web application |
+| `hardware/outlook_guardian/` | KiCad board design |
+
+```bash
+pio run -e pioarduino_esp32s3                    # the firmware
+pio test -e native -f "native/test_outlook_guardian*"  # its pure logic
+(cd signalk-plugin && npm test)                  # the plugin
+```
+
+Rules that are easy to break:
+
+- **Device/plugin contract.** Each device owns `outlookGuardian.<id>.status` and
+  `outlookGuardian.<id>.message`. The fields are written and read by
+  `fill_status()`, `receive_message()` and `report_message()` in the firmware, by
+  `signalk-plugin/lib/` (including `openapi.json`) and by
+  `signalk-plugin/public/app.js`. Change them together, along with
+  `docs/pages/outlook_guardian/signalk_plugin.md`.
+- **Several devices share a server.** Address a device by its MAC-based id, never
+  by its hostname, which is the same on every new device.
+- **Messages are PUT requests, not published values.** The server would replay a
+  published value to a reconnecting device, which would speak it again.
+- **Alarms go first.** Anything else that speaks runs after `process_alarms()`, in
+  pieces short enough (`kMaxMessagePieceBytes`) for an alarm to wait for one
+  piece at most.
+- **4096 bytes** is the limit of a WebSocket message in either direction
+  (`SENSESP_SK_WS_BUFFER_SIZE`). A larger one is lost.
+- **The plugin has no dependencies and no build step.** Keep it so. Routes that
+  read use `access('readonly')`, those that act use `access('readwrite')`. The web
+  application shows data from the network: set it as text, never as HTML.
+- New decision logic goes into the pure headers with a host test, and user-visible
+  changes into `docs/pages/outlook_guardian/` and the README.
+
+The plugin tests use a fake server API. After a change to the subscription, the
+delivery or the routes, also try it on a real `signalk-server` (installed outside
+this repository) with a WebSocket client that plays the device.
+
 ## Release process
+
+This section is about SensESP itself. The Outlook Guardian is released by pushing
+an `outlook-guardian-vX.Y.Z` tag, as described in `development.md`.
 
 This mirrors [`RELEASE_PROCESS.md`](RELEASE_PROCESS.md) step for step; the notes
 below are the agent-specific mechanics and pitfalls. Prerequisites, all expected

@@ -39,6 +39,14 @@ inline Severity signalk_state_severity(const std::string& state) {
   return Severity::kNone;
 }
 
+// The identifier of a device on Signal K, unique without any configuration:
+// "og" and the last three bytes of the MAC address of its WiFi interface.
+inline std::string device_id(const uint8_t mac[6]) {
+  char id[9];
+  snprintf(id, sizeof(id), "og%02x%02x%02x", mac[3], mac[4], mac[5]);
+  return id;
+}
+
 // Whether the text matches the pattern, in which `*` stands for any run of
 // characters, including none. Linear-time greedy matching with a single
 // backtracking point, which is exact for patterns with `*` only.
@@ -230,6 +238,59 @@ inline bool speech_due(bool spoken, uint32_t spoken_at_ms,
                        uint32_t repeat_interval_ms, uint32_t now_ms) {
   return !spoken ||
          (repeat_interval_ms > 0 && now_ms - spoken_at_ms > repeat_interval_ms);
+}
+
+// Split a text into the pieces it is spoken in, of at most `max_bytes` bytes
+// each, so that an alarm raised in the middle waits for one piece at most.
+// Breaks after the last sentence that fits, else at the last space, else
+// between two UTF-8 characters. White space and control characters are
+// collapsed into single spaces.
+inline std::vector<std::string> split_speech(const std::string& text,
+                                             size_t max_bytes) {
+  std::string clean;
+  for (const char c : text) {
+    const uint8_t byte = static_cast<uint8_t>(c);
+    if (byte > ' ' && byte != 0x7f) {
+      clean += c;
+    } else if (!clean.empty() && clean.back() != ' ') {
+      clean += ' ';
+    }
+  }
+  if (!clean.empty() && clean.back() == ' ') {
+    clean.pop_back();
+  }
+  std::vector<std::string> pieces;
+  if (max_bytes < 4) {
+    return pieces;  // Not even room for one character
+  }
+  size_t start = 0;
+  while (clean.size() - start > max_bytes) {
+    size_t sentence_end = 0;
+    size_t word_end = 0;
+    for (size_t i = start + 1; i <= start + max_bytes; i++) {
+      if (clean[i] == ' ') {
+        word_end = i;
+        const char last = clean[i - 1];
+        if (last == '.' || last == '!' || last == '?' || last == ';') {
+          sentence_end = i;
+        }
+      }
+    }
+    size_t end = sentence_end > 0 ? sentence_end : word_end;
+    if (end == 0) {
+      end = start + max_bytes;
+      while ((static_cast<uint8_t>(clean[end]) & 0xc0) == 0x80 &&
+             end > start + 1) {
+        end--;
+      }
+    }
+    pieces.push_back(clean.substr(start, end - start));
+    start = clean[end] == ' ' ? end + 1 : end;
+  }
+  if (start < clean.size()) {
+    pieces.push_back(clean.substr(start));
+  }
+  return pieces;
 }
 
 // Upper-case the first character of a sentence, if it is an ASCII letter.

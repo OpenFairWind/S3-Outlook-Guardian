@@ -57,6 +57,8 @@ flowchart LR
 
 Alarms from either source are normalised into a single **alarm table**. Everything downstream — the speech scheduler, the LED, the display, the buttons — operates on that table and is therefore independent of where an alarm came from. The [architecture page](architecture) describes the internal model in detail.
 
+Several devices can share one Signal K server. An optional [companion plugin](signalk_plugin) for the server shows the status of all of them in a web application, and lets other programs send them messages to speak.
+
 ## Reading guide
 
 The documentation is organised in two parts. The **step-by-step guide** takes a reader from a bare development board to a device that speaks a test alarm; its steps are meant to be followed in order. The **reference** pages explain the behaviour and the internals, and are intended for integrators, maintainers and reviewers.
@@ -72,8 +74,9 @@ The documentation is organised in two parts. The **step-by-step guide** takes a 
 |-----------|----------|
 | [System architecture](architecture) | Software architecture, alarm life-cycle, scheduling, concurrency, resource budget and failure modes |
 | [Alarm sources](alarm_sources) | The precise semantics of Signal K notifications and NMEA 2000 alerts |
+| [Signal K plugin](signalk_plugin) | The companion plugin: web application, API for spoken messages, several devices on one server |
 | [Development notes](development) | Source layout, build-time options, tests and how to extend the firmware |
 
 ## Status and limitations
 
-The firmware builds, flashes and starts on an ESP32-S3-DevKitC-1 N16R8, and its decision logic — notification parsing, path matching, alert identity, speech scheduling, text layout — is covered by host-side unit tests. End-to-end behaviour against live Signal K servers and NMEA 2000 equipment has not yet been validated systematically, and the custom board (revision 0.1) has not been manufactured. The Outlook Guardian is an *aid* to the watchkeeper: it is not type-approved alarm equipment and must not be the sole means of detecting a hazardous condition.
+The firmware builds, flashes and starts on an ESP32-S3-DevKitC-1 N16R8, and its decision logic — notification parsing, path matching, alert identity, speech scheduling, text layout — is covered by host-side unit tests. End-to-end behaviour against live Signal K servers and NMEA 2000 equipment has not yet been validated systematically, the companion plugin has been tested with simulated devices only, and the custom board (revision 0.1) has not been manufactured. The Outlook Guardian is an *aid* to the watchkeeper: it is not type-approved alarm equipment and must not be the sole means of detecting a hazardous condition.

@@ -19,7 +19,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Doxygen and Graphviz
         run: |
           sudo apt-get update
@@ -53,9 +53,9 @@ jobs:
       # GitHub Actions) and the repository variable DEPLOY_PAGES is "true";
       # until then the build alone runs, instead of failing on every push.
       - if: github.event_name != 'pull_request' && (github.repository == 'SignalK/SensESP' || vars.DEPLOY_PAGES == 'true')
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
       - if: github.event_name != 'pull_request' && (github.repository == 'SignalK/SensESP' || vars.DEPLOY_PAGES == 'true')
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: ./_site
 
@@ -68,4 +68,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

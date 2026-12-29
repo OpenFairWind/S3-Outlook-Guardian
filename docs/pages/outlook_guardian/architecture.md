@@ -26,9 +26,10 @@ flowchart TB
     SKH["Signal K<br/>adapter"]
     NKH["NMEA 2000<br/>adapter"]
     PRES["LED / OLED<br/>presenters"]
+    CMP["Companion<br/>status and messages"]
   end
   subgraph L3["Pure logic — examples/outlook_guardian_logic.h, outlook_guardian_setup_guide.h"]
-    LOGIC["glob matching · severity maps · alert identity ·<br/>speech ordering · UTF-8→CP437 · word wrap ·<br/>setup guide"]
+    LOGIC["glob matching · severity maps · alert identity ·<br/>speech ordering · speech splitting · device id ·<br/>UTF-8→CP437 · word wrap · setup guide"]
   end
   subgraph L2["Framework and drivers"]
     direction LR
@@ -46,7 +47,7 @@ flowchart TB
   L2 --> L1
 ```
 
-The **pure-logic layer** deserves a note. Every decision that can be expressed without hardware — whether a notification path matches a subscription pattern, which of two alarms is spoken first, how an NMEA 2000 alert is identified, how a message is laid out on a 21-column display — is isolated in headers that depend only on the C++ standard library. This makes the most error-prone part of the firmware verifiable on a development host, without a device, as part of the ordinary test suite (see [§9](#9-verification)).
+The **pure-logic layer** deserves a note. Every decision that can be expressed without hardware — whether a notification path matches a subscription pattern, which of two alarms is spoken first, how an NMEA 2000 alert is identified, how a message is laid out on a 21-column display — is isolated in headers that depend only on the C++ standard library. This makes the most error-prone part of the firmware verifiable on a development host, without a device, as part of the ordinary test suite (see [§10](#10-verification)).
 
 ## 2. The alarm model
 
@@ -184,13 +185,46 @@ flowchart TD
 
 The order has two intended properties. Within a severity class it is a round-robin, so no alarm of that class is starved. Across classes it is a strict priority, so a persistent emergency *does* pre-empt lower classes indefinitely — the desired behaviour for an annunciator, where a lesser alarm must not interrupt the announcement of a greater one. All time comparisons use unsigned modular arithmetic on `millis()`, so the scheduler remains correct across the counter's wrap after 49.7 days of uptime, a realistic duration on a cruising vessel.
 
+### Messages
+
+Messages sent by other programs (see [§7](#7-companion-plugin)) wait in a queue of their own, of eight entries. Each is split into pieces of at most 160 bytes, at the end of a sentence where possible. A piece is spoken only when the engine is idle after the alarm scheduler has run, so an alarm that is due waits for one piece at most, and the message continues after it. The limit also keeps a piece and its markup within the 256-byte input queue of PicoTTS, beyond which the event loop would block.
+
+Language, voice and speed travel with each utterance as an engine language and markup. The volume is a property of the utterance in the `PicoTTS` queue, applied while its samples are played, so it does not affect the sentence before or after it.
+
 ### The setup guide
 
 Until the device has been set up once, a spoken guide leads the user through the setup. Twice a second the application collects what it can observe: whether WiFi credentials are stored, whether a phone is on the access point, why the last attempt to join the network failed, and the state of the Signal K access request. `setup_step()` derives the current step from these facts alone, so the guide follows the user whatever order things happen in, also across the restart in the middle. `SetupGuide` decides when to speak: on a new step or problem once it has lasted two seconds, and again every minute, up to five times.
 
-The guide has the lowest priority. Its instructions are queued one sentence at a time, and only while no alarm is waiting to be spoken, so an alarm is delayed by one sentence at most.
+The guide has the lowest priority, after alarms and messages. Its instructions are queued one sentence at a time, and only while no alarm is waiting to be spoken, so an alarm is delayed by one sentence at most.
 
-## 7. Concurrency model
+## 7. Companion plugin
+
+The device exposes itself to the Signal K server on two paths, `outlookGuardian.<id>.status` and `outlookGuardian.<id>.message`. The id is derived from the MAC address, so that several devices can share a server without configuration or coordination.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant App as Third-party program
+  participant PL as Plugin
+  participant SK as Signal K server
+  participant OG as Outlook Guardian
+  OG->>SK: status, on change and every 15 s
+  SK->>PL: status
+  App->>PL: POST /messages {text, voice, …}
+  PL->>SK: PUT outlookGuardian.<id>.message
+  SK->>OG: PUT, over the device's WebSocket
+  OG-->>SK: 200
+  SK-->>PL: completed
+  PL-->>App: 202 {id, state: sent}
+  OG->>SK: message {id, state: queued, speaking, spoken}
+  SK->>PL: progress
+```
+
+Messages are delivered as PUT requests rather than published as values. The server routes a PUT to the client that publishes the path and reports whether it arrived. A published value would instead be stored and replayed to a device that reconnects, which would speak an old message again. For the routing to work the device publishes the `message` path as soon as it is connected.
+
+The status and a message with its overhead do not fit the 1 KB WebSocket buffer that SensESP uses by default, and an incoming message larger than the buffer is lost. The build therefore sets `SENSESP_SK_WS_BUFFER_SIZE` to 4096 bytes, which is also the largest message SensESP accepts, and the firmware does not compile with less.
+
+## 8. Concurrency model
 
 The firmware uses two execution contexts and confines all shared mutable state to one of them.
 
@@ -198,7 +232,7 @@ The firmware uses two execution contexts and confines all shared mutable state t
 flowchart LR
   subgraph Core1["Core 1 — Arduino loop / SensESP event loop"]
     EV["onRepeat 1 ms: NMEA 2000 ParseMessages"]
-    EV2["onRepeat 100 ms: arbitration → N2K correlation →<br/>scheduler → Wi-Fi fallback → display"]
+    EV2["onRepeat 100 ms: arbitration → N2K correlation →<br/>scheduler → messages → setup guide →<br/>Wi-Fi fallback → display → status"]
     EV3["onRepeat 50 ms: PicoTTS queue"]
     EV4["WebSocket deltas · button interrupts (debounced)"]
   end
@@ -210,13 +244,13 @@ flowchart LR
   SYN -- "DMA" --> I2S[(I2S FIFO)]
 ```
 
-The alarm table, the correlation table, the configuration objects and the display are touched exclusively from the event loop, so they need no locking. The synthesis task communicates with the event loop only through the engine's own input queue and a handful of single-word `volatile` flags, each written by one side and read by the other. Synthesis, which is CPU-intensive and blocks on the I2S DMA, therefore never delays the reception of alarms or the response to a button.
+The alarm table, the correlation table, the message queue, the configuration objects and the display are touched exclusively from the event loop, so they need no locking. The synthesis task communicates with the event loop only through the engine's own input queue and a handful of single-word `volatile` flags, each written by one side and read by the other. Synthesis, which is CPU-intensive and blocks on the I2S DMA, therefore never delays the reception of alarms or the response to a button.
 
-## 8. Resource budget
+## 9. Resource budget
 
 | Resource | Use | Notes |
 |----------|-----|-------|
-| Flash, application | 8.36 MB of a 10 MB partition | Dominated by the six PicoTTS voices (0.9–1.4 MB each) |
+| Flash, application | 8.33 MB of a 10 MB partition | Dominated by the six PicoTTS voices (0.9–1.4 MB each) |
 | Flash, configuration | 5.9 MB SPIFFS | Settings of SensESP and of the application |
 | Internal SRAM, static | ≈ 54 KB of 320 KB | As reported by the linker |
 | PSRAM | ≈ 1.1 MB while the engine runs | PicoTTS working memory; the reason the N16R8 variant is required |
@@ -232,18 +266,19 @@ pie showData title 16 MB flash layout (KB)
 
 The single application partition is a conscious trade-off: two images of 8.4 MB do not fit in 16 MB, so over-the-air updates are sacrificed for language coverage. Building fewer voices restores OTA (see [Development notes](development#flash-layout-and-ota)).
 
-## 9. Verification
+## 10. Verification
 
 | Level | What is checked | How |
 |-------|-----------------|-----|
-| Host unit tests | Signal K state mapping, glob matching (including back-tracking), NMEA 2000 severity, state and identity, UTF-8 → CP437 conversion, word wrapping, speech ordering and repetition across the `millis()` wrap | `pio test -e native -f native/test_outlook_guardian` |
+| Host unit tests | Signal K state mapping, glob matching (including back-tracking), NMEA 2000 severity, state and identity, UTF-8 → CP437 conversion, word wrapping, speech ordering and repetition across the `millis()` wrap, splitting of messages, device id | `pio test -e native -f native/test_outlook_guardian` |
 | Host unit tests | Setup guide: the order of the steps, wrong password and missing network or server, repetition, sentences in every language | `pio test -e native -f native/test_outlook_guardian_setup_guide` |
+| Plugin tests | Validation, addressing, delivery and progress of messages, device time-out, access levels | `npm test` in `signalk-plugin` |
 | On-target framework tests | The SensESP tests in `test/system`, run on the board | `pio test -e pioarduino_esp32s3_test` |
 | Build | The application links against SensESP and all libraries for the ESP32-S3 | `pio run -e pioarduino_esp32s3` |
 | On target | Start-up, spoken welcome, web interface | Manual, on an ESP32-S3-DevKitC-1 N16R8 |
 | Board | ERC and DRC of the KiCad design | `hardware/outlook_guardian/tools/check.sh` |
 
-## 10. Failure modes and their mitigation
+## 11. Failure modes and their mitigation
 
 | Failure | Detection | Effect | Mitigation |
 |---------|-----------|--------|------------|
@@ -254,9 +289,10 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 | Signal K server unreachable | WebSocket state | Signal K alarms lost | Automatic fallback to NMEA 2000 ([§3](#3-arbitration-between-sources)) |
 | Configured Wi-Fi unavailable or wrong password | No station connection for 60 s | Web interface unreachable | Fallback access point, closed again 60 s after the station link returns and no client is attached |
 | Display absent or unplugged | I2C probe | No display | Firmware unaffected; display re-detected within 10 s |
+| Message queue full, or message not valid | Checks on reception | Message not spoken | Reported to the sender as `rejected`, with the reason |
 | Alarm or correlation table full | Size check | New entry would be lost | Least severe alarm / orphaned text evicted; otherwise logged |
 
-## 11. Limitations and future work
+## 12. Limitations and future work
 
 - **No acknowledgement on NMEA 2000.** The device is listen-only; transmitting PGN 126984 *Alert Response* would let the buttons act on bus-level equipment, at the price of claiming an address and certifying behaviour on the bus.
 - **No delivery confirmation for audio.** A passive amplifier cannot report a broken speaker. A current-sense resistor or a microphone loop-back would close this gap on a future board revision.

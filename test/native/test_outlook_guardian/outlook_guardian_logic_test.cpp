@@ -204,6 +204,42 @@ void test_capitalize(void) {
                            capitalize("\xc3\xa9t\xc3\xa9").c_str());
 }
 
+// --- Messages from Signal K -------------------------------------------------
+
+void test_device_id(void) {
+  const uint8_t mac[6] = {0x3c, 0x84, 0x27, 0x0a, 0xb2, 0xc3};
+  TEST_ASSERT_EQUAL_STRING("og0ab2c3", device_id(mac).c_str());
+}
+
+void test_split_speech_short(void) {
+  TEST_ASSERT_EQUAL(0, split_speech("", 20).size());
+  TEST_ASSERT_EQUAL(0, split_speech(" \n\t ", 20).size());
+  const auto pieces = split_speech("  One.\n Two.  ", 20);
+  TEST_ASSERT_EQUAL(1, pieces.size());
+  TEST_ASSERT_EQUAL_STRING("One. Two.", pieces[0].c_str());
+  TEST_ASSERT_EQUAL(1, split_speech("12345678901234567890", 20).size());
+}
+
+void test_split_speech_at_sentences(void) {
+  const auto pieces = split_speech("One. Two! Three four five", 12);
+  TEST_ASSERT_EQUAL(3, pieces.size());
+  TEST_ASSERT_EQUAL_STRING("One. Two!", pieces[0].c_str());
+  TEST_ASSERT_EQUAL_STRING("Three four", pieces[1].c_str());
+  TEST_ASSERT_EQUAL_STRING("five", pieces[2].c_str());
+  // A decimal point does not end a sentence.
+  TEST_ASSERT_EQUAL_STRING("Depth is 3.5",
+                           split_speech("Depth is 3.5 metres", 14)[0].c_str());
+}
+
+void test_split_speech_keeps_characters_whole(void) {
+  // Five two-byte characters, cut in pieces of at most five bytes.
+  const auto pieces =
+      split_speech("\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9", 5);
+  TEST_ASSERT_EQUAL(3, pieces.size());
+  TEST_ASSERT_EQUAL_STRING("\xc3\xa9\xc3\xa9", pieces[0].c_str());
+  TEST_ASSERT_EQUAL_STRING("\xc3\xa9", pieces[2].c_str());
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_signalk_states);
@@ -227,5 +263,9 @@ int main(int argc, char** argv) {
   RUN_TEST(test_longest_waiting_first_across_wrap);
   RUN_TEST(test_speech_due);
   RUN_TEST(test_capitalize);
+  RUN_TEST(test_device_id);
+  RUN_TEST(test_split_speech_short);
+  RUN_TEST(test_split_speech_at_sentences);
+  RUN_TEST(test_split_speech_keeps_characters_whole);
   return UNITY_END();
 }

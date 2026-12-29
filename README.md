@@ -12,6 +12,8 @@ The Outlook Guardian is a talking alarm annunciator for boats: an ESP32-S3 devic
 * The Signal K notification paths and the NMEA 2000 alert types to announce, and the welcome message, are chosen in the web interface
 * A spoken guide leads through the setup step by step, from joining the WiFi network to approving the device on the Signal K server
 * Six languages (US and UK English, Italian, German, Spanish, French) with a choice of voice, speed and volume in the web interface
+* A [companion Signal K plugin](signalk-plugin/README.md) shows the status of all the devices on board in a web application, and offers an API with which other programs make them speak
+* Any number of devices can share a Signal K server
 * Speech is synthesized on the device with PicoTTS and played through a MAX98357A I2S amplifier; no internet connection is needed
 
 It is built with SensESP, and this repository is a fork of [SignalK/SensESP](https://github.com/SignalK/SensESP) that adds the application and the drivers it needs.
@@ -24,6 +26,7 @@ flowchart LR
   OG --> LED(("RGB LED")) & OLED["OLED display"]
   BTN["Acknowledge / Snooze"] --> OG
   OG -. "PUT …method" .-> SK
+  PLG["Companion plugin<br/>web application + API"] <-- "status, messages" --> SK
 ```
 
 ## Hardware
@@ -68,6 +71,24 @@ Approve its access request on the Signal K server with read/write permission, th
 
 The LED blinks until the alarms have been acknowledged or snoozed.
 
+## Signal K plugin
+
+The plugin in [`signalk-plugin`](signalk-plugin/README.md) is optional and is installed on the Signal K server:
+
+```sh
+cd ~/.signalk && npm install /path/to/S3-Outlook-Guardian/signalk-plugin
+```
+
+Once it is enabled, other programs can send spoken messages:
+
+```sh
+curl -X POST http://localhost:3000/plugins/outlook-guardian/messages \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"text": "Lunch is ready", "language": "en-GB", "voice": "Deep"}'
+```
+
+See [Signal K plugin](docs/pages/outlook_guardian/signalk_plugin.md) for the web application, the API and the setup of several devices.
+
 ## Outlook Guardian documentation
 
 A step-by-step guide, from a bare board to a speaking device, is in [`docs/pages/outlook_guardian`](docs/pages/outlook_guardian/index.md):
@@ -81,6 +102,7 @@ Reference:
 
 * [System architecture](docs/pages/outlook_guardian/architecture.md) - layering, alarm life-cycle, source arbitration, speech scheduling, concurrency, resource budget and failure modes
 * [Alarm sources](docs/pages/outlook_guardian/alarm_sources.md) - how Signal K notifications and NMEA 2000 alerts are handled
+* [Signal K plugin](docs/pages/outlook_guardian/signalk_plugin.md) - web application, API for spoken messages and several devices on one server
 * [Development notes](docs/pages/outlook_guardian/development.md) - code structure, tests, languages and flash layout
 
 The decision logic is unit tested on the host:
@@ -89,9 +111,15 @@ The decision logic is unit tested on the host:
 pio test -e native -f native/test_outlook_guardian
 ```
 
+The Signal K plugin has its own tests:
+
+```sh
+cd signalk-plugin && npm test
+```
+
 ## Status
 
-The firmware builds, flashes and starts on the board, and its decision logic passes the host unit tests. The audio output, the handling of live Signal K notifications and the reception of NMEA 2000 alerts have not yet been tested against real equipment.
+The firmware builds, flashes and starts on the board, and its decision logic passes the host unit tests. The audio output, the handling of live Signal K notifications and the reception of NMEA 2000 alerts have not yet been tested against real equipment. The Signal K plugin has been tested on Signal K server 2.38.2 with simulated devices, not yet with a real one.
 
 ## License
 

@@ -22,6 +22,7 @@ These notes are for maintainers who change or extend the firmware. They compleme
 | `src/sensesp/system/pico_tts.h` | `PicoTTS`: queued text-to-speech output |
 | `src/sensesp/system/max98357a.h` | `MAX98357A`: I2S amplifier driver |
 | `lib/picotts/` | PlatformIO wrapper around the `esp-picotts` submodule, with support for several built-in languages |
+| `signalk-plugin/` | The [companion Signal K plugin](signalk_plugin), its web application and its tests |
 | `platformio.ini` | The `[esp32s3]` board section and the `pioarduino_esp32s3` environment |
 
 ## Application structure
@@ -36,6 +37,7 @@ These notes are for maintainers who change or extend the firmware. They compleme
 - `acknowledge_alarms()` and `snooze_alarms()` are called by the buttons.
 - `update_display()` draws the network and stream status and `latest_notification` on the SSD1306 display, if one answers on the I2C bus. It sends a frame only when the picture has changed. Without a display it does nothing but look for one every ten seconds.
 - `outlook_guardian_logic.h` contains the decisions that need no hardware: the mapping of Signal K states and NMEA 2000 alert types to severities, glob matching of notification paths, the NMEA 2000 alert identity, the speech ordering and repetition rules, UTF-8 to CP437 conversion and word wrapping for the display.
+- `receive_message()` checks and queues a message received as a PUT on `outlookGuardian.<id>.message`, `process_messages()` speaks the queue one piece at a time, and `publish_status()` sends the status to the server when it has changed and every 15 seconds. `setup_companion()` creates the paths.
 - `SourcesConfig` holds the Signal K paths and the NMEA 2000 alert types and categories to announce. `setup()` creates one `NotificationListener` per path, which is why a change needs a restart.
 - `check_alarm_source()` switches between Signal K and NMEA 2000 as the server connection comes and goes.
 
@@ -51,10 +53,11 @@ flowchart TB
   setup --> btn["Debounced buttons"]
   lst -- parse_value --> hsk["handle_sk_notification()"] --> ra["raise_alarm()"]
   n2k -- "ParseMessages, 1 ms" --> hn["handle_n2k_message()"] --> corr[("n2k_alerts")]
-  loop100["every 100 ms"] --> cas["check_alarm_source()"] --> rn["raise_n2k_alarms()"] --> pa["process_alarms()"] --> apf["check_access_point_fallback()"] --> ud["update_display()"]
+  loop100["every 100 ms"] --> cas["check_alarm_source()"] --> rn["raise_n2k_alarms()"] --> pa["process_alarms()"] --> pm["process_messages()"] --> apf["check_access_point_fallback()"] --> ud["update_display()"] --> ps["publish_status()"]
   corr --> rn --> ra
   ra --> tab[("alarms")]
   tab --> pa -- say --> tts["PicoTTS queue"]
+  put["MessageListener"] --> rm["receive_message()"] --> msgs[("messages")] --> pm -- say --> tts
   btn --> ack["acknowledge_alarms() / snooze_alarms()"] --> tab
 ```
 
@@ -96,6 +99,8 @@ Changing the partition table moves the configuration filesystem, so the device's
 ## Changes to the SensESP framework and libraries
 
 - `SensESPAppBuilder::set_system_status_led()` and `SensESPApp::set_system_status_led()` accept any `BaseSystemStatusLed` instead of only the monochrome `SystemStatusLed`. This is what lets the application install its own RGB LED handler.
+- `PicoTTS::say()` takes an optional volume for a single utterance.
+- `SENSESP_SK_WS_BUFFER_SIZE` is raised to 4096 bytes in the `[esp32s3]` section, for the [status and the messages](architecture#7-companion-plugin).
 - `lib/picotts` adds run-time voice selection to the upstream engine without modifying its sources: `picotts_set_language()` selects the voice for the next `picotts_init()`, and `picotts_has_language()` tells whether a voice is built in without changing the selection. The application uses the latter to offer only the built-in languages in the web interface.
 
 ## Tests
@@ -107,10 +112,16 @@ pio test -e native -f native/test_outlook_guardian
 pio test -e native -f native/test_outlook_guardian_setup_guide
 ```
 
-The suite covers the Signal K state mapping, glob matching including back-tracking, the NMEA 2000 severity, state and identity rules, CP437 conversion of accented and multi-byte characters, word wrapping at the display width, and the speech ordering and repetition rules across the wrap of `millis()`. To compile-check the whole application, build it:
+The suite covers the Signal K state mapping, glob matching including back-tracking, the NMEA 2000 severity, state and identity rules, CP437 conversion of accented and multi-byte characters, word wrapping at the display width, the speech ordering and repetition rules across the wrap of `millis()`, and the splitting of messages into pieces. To compile-check the whole application, build it:
 
 ```bash
 pio run -e pioarduino_esp32s3
+```
+
+The plugin needs Node.js 20 or later and nothing else:
+
+```bash
+cd signalk-plugin && npm test
 ```
 
 The framework's on-target tests (`test/system`) run on the board itself, connected through its native USB port:
@@ -123,6 +134,18 @@ This environment builds the tests without the application and reports the result
 
 A new decision rule belongs in `outlook_guardian_logic.h` together with a test, rather than inline in the application, whenever it can be expressed without Arduino types.
 
+## The Signal K plugin
+
+`signalk-plugin/` is plain JavaScript without dependencies or a build step; its files are listed in its [README](https://github.com/OpenFairWind/S3-Outlook-Guardian/blob/main/signalk-plugin/README.md). The names of the paths and the fields of the status and message objects are a contract between three places, which must be changed together:
+
+| Place | Role |
+|-------|------|
+| `fill_status()`, `receive_message()` and `report_message()` in `outlook_guardian.cpp` | Produces the status, takes the messages and reports on them |
+| `signalk-plugin/lib/` | Validates the requests, delivers them, and describes the API in `openapi.json` |
+| `signalk-plugin/public/app.js` | Shows the status |
+
+The languages and voices are part of the status, so the plugin and the web application follow the firmware without a change.
+
 ## Continuous integration and delivery
 
 Two GitHub Actions workflows cover what this fork adds to SensESP; the framework keeps its own `ci.yml` and `docs.yml`.
@@ -132,6 +155,7 @@ flowchart LR
   PR["push to main / development<br/>or pull request"] --> CI
   subgraph CI["outlook_guardian.yml"]
     UT["Host unit tests<br/>pio test -e native"]
+    PT["Plugin tests<br/>npm test"]
     FW["Firmware builds<br/>outlook_guardian · max98357a_tone ·<br/>picotts_shallow_water · picotts_app"]
     HW["Board ERC + DRC<br/>kicad/kicad:10.0"]
   end
@@ -142,7 +166,7 @@ flowchart LR
 
 | Workflow | Trigger | What it checks or produces |
 |----------|---------|----------------------------|
-| `outlook_guardian.yml` | Push to `main` or `development`, pull request, manual | All host unit tests; the application and the three test programs built for the ESP32-S3, with the image size checked against the 10 MB partition; ERC and DRC of the board with `hardware/outlook_guardian/tools/ci_check.py`, which fails on errors, unconnected items and schematic/board differences. The application image is kept as an artifact for 30 days. |
+| `outlook_guardian.yml` | Push to `main` or `development`, pull request, manual | All host unit tests; the tests of the Signal K plugin; the application and the three test programs built for the ESP32-S3, with the image size checked against the 10 MB partition; ERC and DRC of the board with `hardware/outlook_guardian/tools/ci_check.py`, which fails on errors, unconnected items and schematic/board differences. The application image is kept as an artifact for 30 days. |
 | `outlook_guardian_release.yml` | Tag `outlook-guardian-v*`, manual | Builds the firmware and publishes a GitHub release with the complete image (written at 0x0), the application image (written at 0x10000), the board's manufacturing files and their checksums. A tag with a suffix, such as `-rc1`, makes a pre-release; a manual run only uploads the files as an artifact. |
 | `docs.yml` | Push to `main`, pull request | Builds the documentation site. In this fork it deploys to GitHub Pages only once Pages is enabled with GitHub Actions as its source and the repository variable `DEPLOY_PAGES` is set to `true`. |
 
@@ -163,8 +187,9 @@ git push origin outlook-guardian-v1.0.0
 | A language for the composed NMEA 2000 sentences | A row of `kPhrases` (the voice itself must be one PicoTTS supports) |
 | A voice variant | A row of `kVoices` (name and pitch in percent) |
 | A setting | A member and its JSON key in `GuardianConfig::to_json()`/`from_json()`, and its schema in `ConfigSchema(const GuardianConfig&)` |
+| A field of the status | `fill_status()`, the `Device` schema in `openapi.json`, and `deviceCard()` in `app.js` |
 | An alarm source | An adapter that calls `raise_alarm()` with a unique key prefix and erases its keys when the condition clears; extend `check_alarm_source()` if it competes with the existing sources |
 
 ## Not verified
 
-The firmware has been built, flashed and seen to start on an ESP32-S3-DevKitC-1 N16R8, and its pure logic passes the host tests. The following have not yet been tested against real equipment: the audio output in each language and voice, the handling of live Signal K notifications including the button requests, the reception of NMEA 2000 alerts, the SSD1306 display, the closing of the fallback access point, and the audio fault indication on the LED.
+The firmware has been built, flashed and seen to start on an ESP32-S3-DevKitC-1 N16R8, and its pure logic passes the host tests. The following have not yet been tested against real equipment: the audio output in each language and voice, the handling of live Signal K notifications including the button requests, the reception of NMEA 2000 alerts, the SSD1306 display, the closing of the fallback access point, the audio fault indication on the LED, and the status and spoken messages of the companion plugin. The plugin itself has been tested on Signal K server 2.38.2 with simulated devices.

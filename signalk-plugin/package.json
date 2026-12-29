@@ -1,0 +1,33 @@
+{
+  "name": "signalk-outlook-guardian",
+  "version": "0.1.0",
+  "description": "Status of the Outlook Guardian talking alarm annunciators on board, and an API to make them speak",
+  "keywords": [
+    "signalk-node-server-plugin",
+    "signalk-webapp",
+    "signalk-category-notifications",
+    "signalk-category-hardware"
+  ],
+  "main": "index.js",
+  "files": [
+    "index.js",
+    "lib/",
+    "public/"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "signalk": {
+    "displayName": "Outlook Guardian",
+    "appIcon": "./icon.svg"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OpenFairWind/S3-Outlook-Guardian.git",
+    "directory": "signalk-plugin"
+  },
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20"
+  }
+}
