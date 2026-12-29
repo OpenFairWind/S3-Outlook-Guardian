@@ -33,7 +33,7 @@ These notes are for maintainers who change or extend the firmware. They compleme
 - `AlarmLed` replaces the SensESP system status LED and shows the alarm state, or the audio fault set by `setup()` when the I2S output or the speech engine does not start. In that case `tts` stays null and nothing is spoken.
 - `handle_sk_notification()` turns a Signal K notification into an alarm.
 - `handle_n2k_message()` collects the NMEA 2000 alert messages, and `raise_n2k_alarms()` turns them into alarms once their sentence can be composed.
-- `process_alarms()` runs ten times a second. It wakes up snoozed alarms, picks the next alarm to speak and updates the LED.
+- `process_alarms()` runs ten times a second. It wakes up snoozed alarms, picks the next alarm to speak and updates the LED. `continue_alarm()` speaks a long alarm one piece at a time.
 - `acknowledge_alarms()` and `snooze_alarms()` are called by the buttons.
 - `update_display()` draws the network and stream status and `latest_notification` on the SSD1306 display, if one answers on the I2C bus. It sends a frame only when the picture has changed. Without a display it does nothing but look for one every ten seconds.
 - `outlook_guardian_logic.h` contains the decisions that need no hardware: the mapping of Signal K states and NMEA 2000 alert types to severities, glob matching of notification paths, the NMEA 2000 alert identity, the speech ordering and repetition rules, UTF-8 to CP437 conversion and word wrapping for the display.
@@ -101,7 +101,7 @@ Changing the partition table moves the configuration filesystem, so the device's
 - `SensESPAppBuilder::set_system_status_led()` and `SensESPApp::set_system_status_led()` accept any `BaseSystemStatusLed` instead of only the monochrome `SystemStatusLed`. This is what lets the application install its own RGB LED handler.
 - `PicoTTS::say()` takes an optional volume for a single utterance.
 - `SENSESP_SK_WS_BUFFER_SIZE` is raised to 4096 bytes in the `[esp32s3]` section, for the [status and the messages](architecture#7-companion-plugin).
-- `lib/picotts` adds run-time voice selection to the upstream engine without modifying its sources: `picotts_set_language()` selects the voice for the next `picotts_init()`, and `picotts_has_language()` tells whether a voice is built in without changing the selection. The application uses the latter to offer only the built-in languages in the web interface.
+- `lib/picotts` adds run-time voice selection to the upstream engine without modifying its sources: `picotts_set_language()` selects the voice for the next `picotts_init()`, and `picotts_has_language()` tells whether a voice is built in without changing the selection. The application uses the latter to offer only the built-in languages in the web interface. It also lets the engine speak texts longer than its input buffer, on which upstream freezes.
 
 ## Tests
 
@@ -130,7 +130,7 @@ The framework's on-target tests (`test/system`) run on the board itself, connect
 pio test -e pioarduino_esp32s3_test
 ```
 
-This environment builds the tests without the application and reports the results on the native USB port instead of UART0. The tests replace the firmware on the board, so [flash the application](building) again afterwards. The settings stored on the board are kept.
+This environment builds the tests without the application and reports the results on the native USB port instead of UART0. The tests replace the firmware on the board, so [flash the application](building) again afterwards. The settings stored on the board are kept. `system/test_pico_tts` speaks texts longer than the buffers of the speech engine and takes about a minute; it needs no amplifier.
 
 A new decision rule belongs in `outlook_guardian_logic.h` together with a test, rather than inline in the application, whenever it can be expressed without Arduino types.
 

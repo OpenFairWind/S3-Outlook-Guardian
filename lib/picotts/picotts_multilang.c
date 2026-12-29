@@ -9,6 +9,9 @@
  * turn into declarations of pointer variables, which are defined at the end
  * of this file and set by picotts_set_language(). This keeps the upstream
  * sources unmodified.
+ *
+ * In the same way, upstream's calls of pico_putTextUtf8() are redirected to
+ * picotts_put_text(), which makes room in the engine when it is full.
  */
 #include "picotts_lang.h"
 
@@ -21,7 +24,40 @@
 #error "PicoTTS is missing: the lib/picotts/esp-picotts submodule is empty. Run: git submodule update --init"
 #endif
 
+#include "picoapi.h"
+
+static pico_Status picotts_put_text(pico_Engine engine, const pico_Char *text,
+  pico_Int16 size, pico_Int16 *processed);
+
+#define pico_putTextUtf8 picotts_put_text
 #include "esp-picotts/esp_picotts.c"
+#undef pico_putTextUtf8
+
+/* The engine takes in the text through a buffer of 260 bytes, which only
+ * pico_getData() empties. Upstream gets the data after it has put all of the
+ * text, so with a longer one it would retry forever, until the task watchdog
+ * restarts the device. Synthesize what is in the buffer until there is room.
+ */
+static pico_Status picotts_put_text(pico_Engine engine, const pico_Char *text,
+  pico_Int16 size, pico_Int16 *processed)
+{
+  pico_Status status = pico_putTextUtf8(engine, text, size, processed);
+  while (status == PICO_OK && *processed == 0 && size > 0)
+  {
+    int16_t outbuf[128];
+    pico_Int16 bytes = 0, type = 0;
+    const pico_Status step =
+      pico_getData(engine, outbuf, sizeof(outbuf), &bytes, &type);
+    if (bytes > 0)
+      outputCb(outbuf, bytes / 2);
+    if (step != PICO_STEP_BUSY && step != PICO_STEP_IDLE)
+      return step;
+    status = pico_putTextUtf8(engine, text, size, processed);
+    if (step == PICO_STEP_IDLE && status == PICO_OK && *processed == 0)
+      return PICO_ERR_OTHER;  // Nothing left to do, and still no room
+  }
+  return status;
+}
 
 #undef ta_bin_start
 #undef sg_bin_start

@@ -177,7 +177,8 @@ If the access point is enabled in the WiFi settings, it is managed by SensESP an
 
 - The most severe alarm is spoken first.
 - An alarm is repeated at the configured interval until it clears or is acknowledged or snoozed.
-- Several alarms take turns, one sentence at a time. Among alarms of the same severity, a new alarm goes before a repeated one, and repeated ones go in the order they were last heard.
+- A long alarm is spoken in pieces. A more severe alarm interrupts it between two pieces, and so do the buttons.
+- Several alarms take turns, one at a time. Among alarms of the same severity, a new alarm goes before a repeated one, and repeated ones go in the order they were last heard.
 - Up to 32 alarms are held at once. If more are raised, a new alarm replaces the least severe one, but only if it is more severe.
 
 ## Spoken messages

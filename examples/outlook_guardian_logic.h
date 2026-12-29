@@ -240,6 +240,14 @@ inline bool speech_due(bool spoken, uint32_t spoken_at_ms,
          (repeat_interval_ms > 0 && now_ms - spoken_at_ms > repeat_interval_ms);
 }
 
+// Whether to go on with the next piece of an alarm that is spoken in several,
+// rather than drop the rest. `due` is false once the alarm has been answered,
+// has changed or is no longer to sound; `next` is the severity of the alarm
+// that would be spoken instead, kNone if there is none.
+inline bool continues_alarm(bool due, Severity current, Severity next) {
+  return due && next <= current;
+}
+
 // Split a text into the pieces it is spoken in, of at most `max_bytes` bytes
 // each, so that an alarm raised in the middle waits for one piece at most.
 // Breaks after the last sentence that fits, else at the last space, else

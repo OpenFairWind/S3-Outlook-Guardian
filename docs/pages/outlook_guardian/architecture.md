@@ -183,11 +183,13 @@ flowchart TD
   G --> Z
 ```
 
+A long alarm is spoken in pieces of at most 160 bytes, like the [messages](#messages). Between two pieces the scheduler drops the rest if the alarm has cleared, changed or been answered, or if a more severe alarm is due. The interrupted alarm is then spoken again from the start. An alarm of the same severity waits for the end of the current one.
+
 The order has two intended properties. Within a severity class it is a round-robin, so no alarm of that class is starved. Across classes it is a strict priority, so a persistent emergency *does* pre-empt lower classes indefinitely — the desired behaviour for an annunciator, where a lesser alarm must not interrupt the announcement of a greater one. All time comparisons use unsigned modular arithmetic on `millis()`, so the scheduler remains correct across the counter's wrap after 49.7 days of uptime, a realistic duration on a cruising vessel.
 
 ### Messages
 
-Messages sent by other programs (see [§7](#7-companion-plugin)) wait in a queue of their own, of eight entries. Each is split into pieces of at most 160 bytes, at the end of a sentence where possible. A piece is spoken only when the engine is idle after the alarm scheduler has run, so an alarm that is due waits for one piece at most, and the message continues after it. The limit also keeps a piece and its markup within the 256-byte input queue of PicoTTS, beyond which the event loop would block.
+Messages sent by other programs (see [§7](#7-companion-plugin)) wait in a queue of their own, of eight entries. Each is split into pieces of at most 160 bytes, at the end of a sentence where possible. A piece is spoken only when the engine is idle after the alarm scheduler has run, so an alarm that is due waits for one piece at most, and the message continues after it. The limit also keeps a piece and its markup within the 256-byte input queue of PicoTTS, beyond which the event loop would block while it speaks.
 
 Language, voice and speed travel with each utterance as an engine language and markup. The volume is a property of the utterance in the `PicoTTS` queue, applied while its samples are played, so it does not affect the sentence before or after it.
 
@@ -284,6 +286,7 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 |---------|-----------|--------|------------|
 | I2S or PicoTTS fails to start (e.g. no PSRAM) | Return value at start-up | No speech | LED shows a distinctive double red flash; display shows `NO AUDIO`; alarms still shown and buttons still work |
 | PicoTTS stops on an internal error | Error callback | Current sentence lost | Engine restarted on the next utterance |
+| Text longer than the 260-byte input buffer of the engine | Buffer full | None | The text is synthesized as it is taken in, by `picotts_put_text()` in `lib/picotts`. Upstream would wait forever, until the task watchdog restarts the device |
 | Engine produces no audio for an utterance | 10 s watchdog in the queue | Sentence skipped | Scheduler moves on; the alarm is repeated later |
 | Amplifier or speaker disconnected | Not detectable (the amplifier has no feedback path) | Silence | Redundant LED and display channels |
 | Signal K server unreachable | WebSocket state | Signal K alarms lost | Automatic fallback to NMEA 2000 ([§3](#3-arbitration-between-sources)) |

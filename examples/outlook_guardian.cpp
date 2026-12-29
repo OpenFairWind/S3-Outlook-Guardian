@@ -466,12 +466,27 @@ tNMEA2000* nmea2000;
 bool n2k_message_received = false;
 uint32_t n2k_message_at_ms = 0;
 
+// The longest piece of a text spoken in one go. With its markup it must fit
+// the 256-byte input queue of PicoTTS, or the event loop would block.
+constexpr size_t kMaxMessagePieceBytes = 160;
+
+std::deque<String> speech_pieces(const String& text) {
+  std::deque<String> pieces;
+  for (const std::string& piece : outlook_guardian::split_speech(
+           std::string(text.c_str(), text.length()), kMaxMessagePieceBytes)) {
+    pieces.push_back(piece.c_str());
+  }
+  return pieces;
+}
+
 void say(const String& text) {
   if (tts == nullptr) {
     return;  // The audio output failed to start
   }
-  tts->say(GuardianConfig::markup(text, config->voice(), config->speed()),
-           config->language());
+  for (const String& piece : speech_pieces(text)) {
+    tts->say(GuardianConfig::markup(piece, config->voice(), config->speed()),
+             config->language());
+  }
 }
 
 bool signalk_connected() {
@@ -633,12 +648,43 @@ void snooze_alarms() {
   }
 }
 
+// The alarm being spoken, and what is left to speak of it
+String spoken_alarm_key;
+std::deque<String> spoken_alarm_pieces;
+
+// Speak the next piece of the alarm being spoken, unless it has been answered
+// or `next`, the alarm that is due, is more severe. Returns false if there is
+// nothing more to speak of it.
+bool continue_alarm(const Alarm* next, uint32_t now) {
+  if (spoken_alarm_pieces.empty()) {
+    return false;
+  }
+  const auto it = alarms.find(spoken_alarm_key);
+  // A changed alarm is marked as not spoken, to start over.
+  const bool due = it != alarms.end() && it->second.spoken &&
+                   it->second.is_pending() && it->second.audible;
+  if (!outlook_guardian::continues_alarm(
+          due, due ? it->second.severity : Severity::kNone,
+          next != nullptr ? next->severity : Severity::kNone)) {
+    if (due) {
+      it->second.spoken = false;  // Interrupted: speak it again from the start
+    }
+    spoken_alarm_pieces.clear();
+    return false;
+  }
+  it->second.spoken_at_ms = now;
+  say(spoken_alarm_pieces.front());
+  spoken_alarm_pieces.pop_front();
+  return true;
+}
+
 // Wake up the snoozed alarms, speak the next alarm that is due and update
 // the LED.
 void process_alarms() {
   const uint32_t now = millis();
   const uint32_t repeat_interval_ms = config->repeat_interval_ms();
   Alarm* next = nullptr;
+  const String* next_key = nullptr;
   Severity led_severity = Severity::kNone;
   bool pending = false;
 
@@ -667,14 +713,20 @@ void process_alarms() {
             {alarm.severity, alarm.spoken, alarm.spoken_at_ms},
             {next->severity, next->spoken, next->spoken_at_ms}, now)) {
       next = &alarm;
+      next_key = &key;
     }
   }
 
   alarm_led->set_alarm(led_severity, pending);
-  if (next != nullptr && tts != nullptr && !tts->is_speaking()) {
+  if (tts == nullptr || tts->is_speaking() || continue_alarm(next, now)) {
+    return;
+  }
+  if (next != nullptr) {
     next->spoken = true;
     next->spoken_at_ms = now;
-    say(next->message);
+    spoken_alarm_key = *next_key;
+    spoken_alarm_pieces = speech_pieces(next->message);
+    continue_alarm(nullptr, now);
   }
 }
 
@@ -1282,9 +1334,6 @@ static_assert(SENSESP_SK_WS_BUFFER_SIZE >= 4096,
 constexpr size_t kMaxMessages = 8;
 constexpr size_t kMaxMessageBytes = 2000;
 constexpr size_t kMaxMessageIdLength = 64;
-// The longest piece of a message spoken in one go. With its markup it must
-// fit the 256-byte input queue of PicoTTS, or the event loop would block.
-constexpr size_t kMaxMessagePieceBytes = 160;
 constexpr uint32_t kStatusCheckIntervalMs = 1000;
 // How often the status is sent even though it has not changed. The plugin
 // takes a device not heard of for longer as offline.
@@ -1369,10 +1418,7 @@ void receive_message(JsonVariantConst value) {
     report_message(message.id, "rejected", "queue full");
     return;
   }
-  for (const std::string& piece : outlook_guardian::split_speech(
-           std::string(text.c_str(), text.length()), kMaxMessagePieceBytes)) {
-    message.pieces.push_back(piece.c_str());
-  }
+  message.pieces = speech_pieces(text);
   if (message.pieces.empty()) {
     report_message(message.id, "rejected", "no text");
     return;
