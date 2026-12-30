@@ -1,6 +1,6 @@
 {
   "name": "signalk-outlook-guardian",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Status of the Outlook Guardian talking alarm annunciators on board, and an API to make them speak",
   "keywords": [
     "signalk-node-server-plugin",

@@ -3,6 +3,7 @@
 Signal K server plugin and web application for the [Outlook Guardian](https://github.com/OpenFairWind/S3-Outlook-Guardian), a talking alarm annunciator for boats.
 
 * Shows the status of all the Outlook Guardian devices on board
+* Shows the current notifications of each device, with buttons to acknowledge them or mute them for a time, and keeps a log of the previous ones
 * Lets other programs speak a message on one, several or all of them over HTTP, with a choice of language, voice, speed and volume
 
 ```sh
@@ -32,6 +33,8 @@ npm test
 | `index.js` | The plugin: subscription and routes |
 | `lib/devices.js` | The devices and whether they are online |
 | `lib/messages.js` | Validation, delivery and progress of the messages |
+| `lib/notifications.js` | The log of the notifications, ACK and MUTE |
+| `lib/storage.js` | Keeps the log in a file |
 | `lib/openapi.json` | Description of the API |
 | `public/` | The web application |
 

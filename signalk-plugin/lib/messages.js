@@ -2,6 +2,7 @@
 
 const { randomUUID } = require('node:crypto')
 const { PREFIX } = require('./devices')
+const { RequestError } = require('./errors')
 
 const MAX_TEXT_LENGTH = 500
 const MAX_HISTORY = 100
@@ -16,13 +17,6 @@ const PROGRESS = {
   spoken: 4,
   rejected: 4,
   failed: 4
-}
-
-class RequestError extends Error {
-  constructor(statusCode, message) {
-    super(message)
-    this.statusCode = statusCode
-  }
 }
 
 function numberInRange(body, name, min, max) {
@@ -131,7 +125,10 @@ class Messenger {
           return
         }
         try {
-          await this.deliver(id, { id: record.id, ...message })
+          await this.deliver(`${PREFIX}.${id}.message`, {
+            id: record.id,
+            ...message
+          })
           this.progress(record.id, id, 'sent')
         } catch (error) {
           this.progress(record.id, id, 'failed', error.message)
@@ -141,7 +138,8 @@ class Messenger {
     return record
   }
 
-  deliver(deviceId, value) {
+  /** Resolves once the device that owns the path has received the value. */
+  deliver(path, value) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(
         () => reject(new Error('the device did not answer')),
@@ -162,7 +160,7 @@ class Messenger {
           reject(new Error(reply.message || `status ${reply.statusCode}`))
         }
       }
-      this.put(`${PREFIX}.${deviceId}.message`, value, onReply)
+      this.put(path, value, onReply)
         .then(onReply)
         .catch((error) => {
           clearTimeout(timer)
@@ -208,4 +206,4 @@ class Messenger {
   }
 }
 
-module.exports = { Messenger, RequestError, parseRequest, MAX_TEXT_LENGTH }
+module.exports = { Messenger, parseRequest, MAX_TEXT_LENGTH }

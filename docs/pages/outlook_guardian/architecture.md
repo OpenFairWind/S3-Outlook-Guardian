@@ -61,10 +61,10 @@ Both input adapters translate their protocol into the same record, keyed by a so
 | `message` | The sentence to speak and display |
 | `audible` | Whether the source wants the alarm to sound (Signal K `method` contains `sound`; NMEA 2000 state is not *Silenced*) |
 | `remote_acknowledged` | Acknowledged elsewhere on the network |
-| `acknowledged`, `snoozed`, `snoozed_at_ms` | Local operator actions |
+| `acknowledged`, `snoozed`, `snoozed_at_ms`, `snooze_ms` | Local operator actions, and the mute time of this alarm |
 | `spoken`, `spoken_at_ms`, `raised_at_ms` | Speech history, used by the scheduler |
 | `translated`, `translation` | What to speak instead of the message, once the language model has answered |
-| `method`, `method_before_snooze` | Signal K only: the indication method, kept so that a snooze can be undone |
+| `method`, `method_before_snooze`, `silenced_on_server` | Signal K only: the indication method, kept so that a snooze can be undone |
 
 The table holds at most 32 alarms. When it is full, a new alarm displaces the least severe entry, provided that entry is strictly less severe; a flood of low-priority alerts therefore cannot lock an emergency out.
 
@@ -76,8 +76,8 @@ An alarm is a small state machine driven by three kinds of event: updates from i
 stateDiagram-v2
   [*] --> Pending : raised by source
   Pending --> Acknowledged : Acknowledge button<br/>or remote acknowledgement
-  Pending --> Snoozed : Snooze button
-  Snoozed --> Pending : snooze time elapsed
+  Pending --> Snoozed : Snooze button<br/>or MUTE in the web application
+  Snoozed --> Pending : mute time elapsed
   Snoozed --> Acknowledged : Acknowledge button
   Acknowledged --> Pending : severity or message changed
   Snoozed --> Pending : severity or message changed
@@ -151,7 +151,7 @@ sequenceDiagram
   OG->>SK: PUT notifications.bilge.method = ["visual"]
   SK-->>OG: delta … method: [visual]   (now silent everywhere)
   SK-->>MFD: delta … method: [visual]
-  Note over OG: snooze time elapses
+  Note over OG: mute time elapses
   OG->>SK: PUT notifications.bilge.method = [visual, sound]  (restored)
   SK-->>OG: delta … method: [visual, sound]
   OG->>Crew: "Bilge water level high"
@@ -159,7 +159,7 @@ sequenceDiagram
   OG->>SK: PUT notifications.bilge.method = []
 ```
 
-A snooze is a *temporary* change of shared state and must not outlive its purpose. The value of `method` before the snooze is therefore remembered and written back both when the snooze time elapses and when the alarm changes while snoozed — otherwise a deteriorating condition could remain silent on every device on board. It is not written back if another device has acknowledged the alarm meanwhile, and a snooze is kept while the server connection is down, to be undone after it. On NMEA 2000 the device is a listen-only node; operator actions there are local to the device.
+A snooze is a *temporary* change of shared state and must not outlive its purpose. The value of `method` before the snooze is therefore remembered and written back both when the mute time elapses and when the alarm changes while snoozed — otherwise a deteriorating condition could remain silent on every device on board. Only the device that silenced the notification writes it back: one snoozed on a second device after that would otherwise restore the silence. It is not written back if another device has acknowledged the alarm meanwhile, and a snooze is kept while the server connection is down, to be undone after it. On NMEA 2000 the device is a listen-only node; operator actions there are local to the device.
 
 ## 6. Speech scheduling
 
@@ -208,7 +208,7 @@ The guide has the lowest priority, after alarms and messages. Its instructions a
 
 ## 7. Companion plugin
 
-The device exposes itself to the Signal K server on two paths, `outlookGuardian.<id>.status` and `outlookGuardian.<id>.message`. The id is derived from the MAC address, so that several devices can share a server without configuration or coordination.
+The device exposes itself to the Signal K server on four paths, `outlookGuardian.<id>.status`, `outlookGuardian.<id>.alarms`, `outlookGuardian.<id>.message` and `outlookGuardian.<id>.mute`. The id is derived from the MAC address, so that several devices can share a server without configuration or coordination.
 
 ```mermaid
 sequenceDiagram
@@ -229,7 +229,11 @@ sequenceDiagram
   SK->>PL: progress
 ```
 
-Messages are delivered as PUT requests rather than published as values. The server routes a PUT to the client that publishes the path and reports whether it arrived. A published value would instead be stored and replayed to a device that reconnects, which would speak an old message again. For the routing to work the device publishes the `message` path as soon as it is connected.
+Messages are delivered as PUT requests rather than published as values. The server routes a PUT to the client that publishes the path and reports whether it arrived. A published value would instead be stored and replayed to a device that reconnects, which would speak an old message again. For the routing to work the device publishes the `message` and `mute` paths as soon as it is connected, and again every 15 seconds, since the first ones can be lost while the connection settles.
+
+The `alarms` path carries the alarm table. With 32 alarms it does not fit one WebSocket message, so it is sent in pages of at most 1200 bytes, one per second, which leaves room for a status sent at the same time: `{"seq": 7, "page": 0, "pages": 2, "alarms": [{"source", "key", "state", "status", "message"}, …]}`. The plugin takes a list once it has all the pages of the same `seq`; if one is lost, it waits for the next list, 15 seconds later at most. After a connection the device waits five seconds before it sends the first list, since its table is empty until the server has sent the notifications, and the plugin would take all the alarms for cleared.
+
+The plugin keeps a log of these lists. While a device is offline, or if its firmware has no list, whether an alarm is still raised is read from the notifications on the server. The ACK button of the web application does not involve the device either: it writes the `method` of the notification, as in [Alarm sources](alarm_sources#what-the-buttons-send), and every device follows as it would follow any other display. A mute has to end, so it belongs to one device: MUTE is a PUT on its `mute` path, which starts the same snooze as the button, and the device reports for how long.
 
 The status and a message with its overhead do not fit the 1 KB WebSocket buffer that SensESP uses by default, and an incoming message larger than the buffer is lost. The build therefore sets `SENSESP_SK_WS_BUFFER_SIZE` to 4096 bytes, which is also the largest message SensESP accepts, and the firmware does not compile with less.
 
@@ -287,7 +291,7 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 | Host unit tests | Signal K state mapping, glob matching (including back-tracking), NMEA 2000 severity, state and identity, UTF-8 → CP437 conversion, word wrapping, speech ordering and repetition across the `millis()` wrap, splitting of messages, device id | `pio test -e native -f native/test_outlook_guardian` |
 | Host unit tests | Setup guide: the order of the steps, wrong password and missing network or server, repetition, sentences in every language | `pio test -e native -f native/test_outlook_guardian_setup_guide` |
 | Host unit tests | Translation: server address, request, parsing of the answer, and the checks on it, including mistakes a model has really made | `pio test -e native -f native/test_outlook_guardian_llm` |
-| Plugin tests | Validation, addressing, delivery and progress of messages, device time-out, access levels | `npm test` in `signalk-plugin` |
+| Plugin tests | Validation, addressing, delivery and progress of messages, device time-out, access levels; log, deletion, acknowledgement and muting of notifications | `npm test` in `signalk-plugin` |
 | On-target framework tests | The SensESP tests in `test/system`, run on the board | `pio test -e pioarduino_esp32s3_test` |
 | Build | The application links against SensESP and all libraries for the ESP32-S3 | `pio run -e pioarduino_esp32s3` |
 | On target | Start-up, spoken welcome, web interface | Manual, on an ESP32-S3-DevKitC-1 N16R8 |
@@ -313,7 +317,7 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 ## 12. Limitations and future work
 
 - **No acknowledgement on NMEA 2000.** The device is listen-only; transmitting PGN 126984 *Alert Response* would let the buttons act on bus-level equipment, at the price of claiming an address and certifying behaviour on the bus.
-- **A snooze does not survive a restart.** If the device restarts while a Signal K alarm is snoozed, the notification stays silenced on the server until its source changes it.
+- **A snooze does not survive a restart.** If the device restarts while a Signal K alarm is snoozed or muted from the web application, the notification stays silenced on the server until its source changes it.
 - **No delivery confirmation for audio.** A passive amplifier cannot report a broken speaker. A current-sense resistor or a microphone loop-back would close this gap on a future board revision.
 - **Translations can be wrong.** The checks on the answers of the [language model](translation) cover numbers, sides and safety terms, not the meaning of the whole sentence. A message whose value changes faster than the model answers is spoken in the original.
 - **No standardised alert management.** The behaviour is inspired by, but not certified against, bridge alert management practice (IEC 62923). It is an aid to the watchkeeper, not a substitute for type-approved alarm systems.

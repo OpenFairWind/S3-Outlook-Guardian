@@ -107,7 +107,7 @@ using outlook_guardian::Severity;
 // - An optional SSD1306 OLED display shows the IP address, the WiFi mode,
 //   the state of the Signal K and NMEA 2000 streams and the latest
 //   notification received. The firmware works the same without it.
-// - The language, voice, volume, repeat interval, snooze time and welcome
+// - The language, voice, volume, repeat interval, mute times and welcome
 //   message are set in the web UI.
 // - If a language model is set up in the web UI, the alarms are translated into
 //   the language of the voice and reworded to be easier to understand before
@@ -175,7 +175,8 @@ class GuardianConfig : public FileSystemSaveable {
     root["speed"] = speed_;
     root["volume"] = volume_;
     root["repeat_interval"] = repeat_interval_s_;
-    root["snooze_time"] = snooze_time_min_;
+    root["mute_time"] = mute_time_s_;
+    root["mute_limits"] = mute_limits_text_;
     root["welcome_enabled"] = welcome_enabled_;
     root["welcome_message"] = welcome_message_;
     root["setup_guide"] = setup_guide_enabled_;
@@ -185,6 +186,13 @@ class GuardianConfig : public FileSystemSaveable {
 
   bool from_json(const JsonObject& config) override {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
+    // Refuse the settings as a whole, so that the web interface shows an error.
+    const String limits = config["mute_limits"] | mute_limits_text_;
+    if (!outlook_guardian::parse_mute_limits(limits.c_str(), &mute_limits_)) {
+      ESP_LOGE(__FILENAME__, "Mute time limits not valid: %s", limits.c_str());
+      return false;
+    }
+    mute_limits_text_ = limits;
     const String language = config["language"] | language_;
     for (const String& available : languages_) {
       if (available == language) {
@@ -195,7 +203,14 @@ class GuardianConfig : public FileSystemSaveable {
     speed_ = constrain(config["speed"] | speed_, kMinSpeed, kMaxSpeed);
     volume_ = constrain(config["volume"] | volume_, 0, 100);
     repeat_interval_s_ = max(config["repeat_interval"] | repeat_interval_s_, 0);
-    snooze_time_min_ = max(config["snooze_time"] | snooze_time_min_, 1);
+    if (config["mute_time"].is<int>()) {
+      mute_time_s_ = config["mute_time"];
+    } else if (config["snooze_time"].is<int>()) {
+      // Saved by an earlier version, in minutes
+      mute_time_s_ = constrain(config["snooze_time"].as<int>(), 1, 1440) * 60;
+    }
+    mute_time_s_ = constrain(
+        mute_time_s_, 1, static_cast<int>(outlook_guardian::kMaxMuteTime));
     welcome_enabled_ = config["welcome_enabled"] | welcome_enabled_;
     welcome_message_ = config["welcome_message"] | welcome_message_;
     welcome_message_.trim();
@@ -215,7 +230,12 @@ class GuardianConfig : public FileSystemSaveable {
   int volume_percent() const { return volume_; }
   float volume() const { return volume_ / 100.0f; }
   uint32_t repeat_interval_ms() const { return repeat_interval_s_ * 1000UL; }
-  uint32_t snooze_time_ms() const { return snooze_time_min_ * 60000UL; }
+  // How long the alarm with this key keeps quiet once it is muted
+  uint32_t mute_time_s(const String& key) const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    return outlook_guardian::mute_time(mute_limits_, key.c_str(),
+                                       mute_time_s_);
+  }
   bool welcome_enabled() const { return welcome_enabled_; }
   // Empty for the standard announcement in the configured language.
   String welcome_message() const { return locked(welcome_message_); }
@@ -264,7 +284,9 @@ class GuardianConfig : public FileSystemSaveable {
   int speed_ = 100;
   int volume_ = 50;
   int repeat_interval_s_ = 30;
-  int snooze_time_min_ = 5;
+  int mute_time_s_ = outlook_guardian::kDefaultMuteTime;
+  String mute_limits_text_;
+  std::vector<outlook_guardian::MuteLimit> mute_limits_;
   bool welcome_enabled_ = true;
   String welcome_message_;
   bool setup_guide_enabled_ = true;
@@ -293,7 +315,8 @@ const String ConfigSchema(const GuardianConfig& obj) {
          R"###(,"speed":{"title":"Speech speed (%, 50-200)","type":"integer"})###"
          R"###(,"volume":{"title":"Volume (%)","type":"integer"})###"
          R"###(,"repeat_interval":{"title":"Repeat an unacknowledged alarm every (s, 0 = speak once)","type":"integer"})###"
-         R"###(,"snooze_time":{"title":"Snooze time (min)","type":"integer"})###"
+         R"###(,"mute_time":{"title":"Mute an alarm for (s)","type":"integer"})###"
+         R"###(,"mute_limits":{"title":"Other mute times by Signal K path (path = seconds, comma separated, * = any)","type":"string"})###"
          R"###(,"welcome_enabled":{"title":"Speak a welcome message at startup","type":"boolean"})###"
          R"###(,"welcome_message":{"title":"Welcome message (empty = the standard announcement)","type":"string"})###"
          R"###(,"setup_guide":{"title":"Speak a step-by-step guide until the device is set up","type":"boolean"}}})###";
@@ -875,8 +898,12 @@ struct Alarm {
   bool acknowledged = false;
   bool snoozed = false;
   uint32_t snoozed_at_ms = 0;
+  uint32_t snooze_ms = 0;
+  // Whether the snooze has silenced the notification on the server, and so
+  // has to undo that. Not if another device had done so before.
+  bool silenced_on_server = false;
   // Signal K `method` of the notification, as JSON, and its value before
-  // snoozing, which is restored when the snooze time is over.
+  // snoozing, which is restored when the mute time is over.
   String method;
   String method_before_snooze;
   bool spoken = false;
@@ -917,7 +944,7 @@ void put_notification_method(const String& path, const String& method);
 // device has acknowledged it meanwhile.
 void restore_notification_method(const String& path, const Alarm& alarm,
                                  bool remote_acknowledged) {
-  if (alarm.snoozed && alarm.from_signalk && !remote_acknowledged) {
+  if (alarm.snoozed && alarm.silenced_on_server && !remote_acknowledged) {
     put_notification_method(path, alarm.method_before_snooze.length() > 0
                                       ? alarm.method_before_snooze
                                       : "[\"visual\",\"sound\"]");
@@ -1042,18 +1069,28 @@ void acknowledge_alarms() {
   }
 }
 
-// Snooze button: the pending alarms keep quiet for the snooze time.
+// Keep a pending alarm quiet for the mute time set for it. Returns that time,
+// in seconds.
+uint32_t mute_alarm(const String& key, Alarm& alarm) {
+  const uint32_t seconds = config->mute_time_s(key);
+  ESP_LOGI(__FILENAME__, "Muted %s for %u s", key.c_str(),
+           static_cast<unsigned>(seconds));
+  alarm.snoozed = true;
+  alarm.snoozed_at_ms = millis();
+  alarm.snooze_ms = seconds * 1000;
+  alarm.silenced_on_server = alarm.from_signalk && alarm.audible;
+  if (alarm.silenced_on_server) {
+    alarm.method_before_snooze = alarm.method;
+    put_notification_method(key, "[\"visual\"]");
+  }
+  return seconds;
+}
+
+// Snooze button: mute all the pending alarms.
 void snooze_alarms() {
   for (auto& [key, alarm] : alarms) {
-    if (!alarm.is_pending()) {
-      continue;
-    }
-    ESP_LOGI(__FILENAME__, "Snoozed %s", key.c_str());
-    alarm.snoozed = true;
-    alarm.snoozed_at_ms = millis();
-    if (alarm.from_signalk) {
-      alarm.method_before_snooze = alarm.method;
-      put_notification_method(key, "[\"visual\"]");
+    if (alarm.is_pending()) {
+      mute_alarm(key, alarm);
     }
   }
 }
@@ -1149,7 +1186,7 @@ void process_alarms() {
   bool pending = false;
 
   for (auto& [key, alarm] : alarms) {
-    if (alarm.snoozed && now - alarm.snoozed_at_ms > config->snooze_time_ms()) {
+    if (alarm.snoozed && now - alarm.snoozed_at_ms > alarm.snooze_ms) {
       restore_notification_method(key, alarm, alarm.remote_acknowledged);
       alarm.snoozed = false;
       alarm.spoken = false;
@@ -1278,16 +1315,16 @@ void draw_streams() {
   }
 }
 
-const char* latest_notification_state() {
-  const auto it = alarms.find(latest_notification.key);
-  if (it == alarms.end()) {
-    return "CLEARED";
-  }
-  const Alarm& alarm = it->second;
+const char* alarm_status(const Alarm& alarm) {
   return alarm.is_acknowledged() ? "ACK"
          : alarm.snoozed         ? "SNOOZED"
          : !alarm.audible        ? "SILENCED"
                                  : "ACTIVE";
+}
+
+const char* latest_notification_state() {
+  const auto it = alarms.find(latest_notification.key);
+  return it == alarms.end() ? "CLEARED" : alarm_status(it->second);
 }
 
 // The rest of the screen: source, severity, state and message of the latest
@@ -1808,7 +1845,11 @@ void check_access_point_fallback() {
 // outlookGuardian.<id>.message  Published by the device: what became of the
 //   latest message. A PUT on this path speaks a message. The server routes a
 //   PUT to the client that publishes the path, so the device publishes it as
-//   soon as it is connected.
+//   soon as it is connected, and again with every status heartbeat.
+// outlookGuardian.<id>.mute     Published by the device: the latest alarm muted
+//   this way, and for how long. A PUT on this path mutes an alarm.
+// outlookGuardian.<id>.alarms   Published by the device: all the raised alarms,
+//   in pages.
 
 static_assert(SENSESP_SK_WS_BUFFER_SIZE >= 4096,
               "The status and the messages do not fit the websocket buffer");
@@ -1821,6 +1862,13 @@ constexpr uint32_t kStatusCheckIntervalMs = 1000;
 // takes a device not heard of for longer as offline.
 constexpr uint32_t kStatusHeartbeatMs = 15000;
 constexpr size_t kMaxStatusMessageLength = 200;
+// What is published at the same time shares one websocket message, which is
+// lost if it is larger than the buffer: leave room for the status.
+constexpr size_t kMaxAlarmPageBytes = 1200;
+constexpr uint32_t kAlarmPageIntervalMs = 1000;
+// After a connection the server takes a moment to send the notifications. Until
+// then the alarm table is empty, although the alarms are still raised.
+constexpr uint32_t kAlarmListDelayMs = 5000;
 
 struct SpokenMessage {
   String id;
@@ -1939,6 +1987,9 @@ void process_messages() {
   message.pieces.pop_front();
 }
 
+SKOutputRawJson* mute_output = nullptr;
+SKOutputRawJson* alarms_output = nullptr;
+
 const char* severity_state(Severity severity) {
   switch (severity) {
     case Severity::kEmergency:
@@ -1952,6 +2003,53 @@ const char* severity_state(Severity severity) {
     default:
       return "normal";
   }
+}
+
+// Mute one alarm. `value` is the path of the notification, or an object with
+// the `path` and, optionally, the `state` in which the user has seen it.
+void receive_mute(JsonVariantConst value) {
+  const bool is_text = value.is<const char*>();
+  const String path = is_text ? value.as<String>() : value["path"] | "";
+  const String state = is_text ? "" : value["state"] | "";
+  JsonDocument report;
+  report["path"] = path;
+  report["seconds"] = 0;
+  const auto it = alarms.find(path);
+  if (it == alarms.end()) {
+    report["reason"] = "the device has no such alarm";
+  } else if (state.length() > 0 &&
+             state != severity_state(it->second.severity)) {
+    report["reason"] = "the alarm has just changed";
+  } else if (!it->second.is_pending()) {
+    report["reason"] = "the alarm is already quiet";
+  } else {
+    report["seconds"] = mute_alarm(it->first, it->second);
+  }
+  String text;
+  serializeJson(report, text);
+  ESP_LOGI(__FILENAME__, "Mute %s", text.c_str());
+  mute_output->set(text);
+}
+
+class MuteListener : public SKPutListener {
+ public:
+  MuteListener(const String& path) : SKPutListener(path) {}
+  void parse_value(const JsonObject& put) override {
+    receive_mute(put["value"]);
+  }
+};
+
+void fill_notification(JsonObject json, bool from_signalk, const String& key,
+                       Severity severity, const char* status,
+                       const String& message) {
+  json["source"] = from_signalk ? "signalk" : "n2k";
+  json["key"] = key;
+  json["state"] = severity_state(severity);
+  json["status"] = status;
+  // Cut between two characters, not in the middle of one.
+  const auto pieces = outlook_guardian::split_speech(message.c_str(),
+                                                     kMaxStatusMessageLength);
+  json["message"] = pieces.empty() ? std::string() : pieces.front();
 }
 
 void fill_status(JsonDocument& status) {
@@ -1987,17 +2085,14 @@ void fill_status(JsonDocument& status) {
   summary["state"] = severity_state(severity);
   summary["raised"] = alarms.size();
   summary["pending"] = pending;
+  summary["listed"] = true;  // See publish_alarms()
 
   if (latest_notification.received) {
-    JsonObject latest = status["latest"].to<JsonObject>();
-    latest["source"] = latest_notification.from_signalk ? "signalk" : "n2k";
-    latest["key"] = latest_notification.key;
-    latest["state"] = severity_state(latest_notification.severity);
-    latest["status"] = latest_notification_state();
-    // Cut between two characters, not in the middle of one.
-    const auto pieces = outlook_guardian::split_speech(
-        latest_notification.message.c_str(), kMaxStatusMessageLength);
-    latest["message"] = pieces.empty() ? std::string() : pieces.front();
+    fill_notification(status["latest"].to<JsonObject>(),
+                      latest_notification.from_signalk,
+                      latest_notification.key, latest_notification.severity,
+                      latest_notification_state(),
+                      latest_notification.message);
   }
 }
 
@@ -2006,6 +2101,7 @@ void publish_status() {
   static bool was_connected = false;
   static uint32_t checked_at_ms = 0;
   static uint32_t sent_at_ms = 0;
+  static uint32_t announced_at_ms = 0;
   static String sent;
   const uint32_t now = millis();
   const bool connected = signalk_connected();
@@ -2016,8 +2112,13 @@ void publish_status() {
     return;
   }
   checked_at_ms = now;
-  if (reconnected) {
+  // The server routes a PUT to the client that has published the path. Publish
+  // them again now and then: what is sent right after a connection may be lost.
+  if (reconnected || now - announced_at_ms >= kStatusHeartbeatMs) {
+    announced_at_ms = now;
     message_output->set(message_report);
+    // Not the latest report: it would look as if the alarm were muted now.
+    mute_output->set("{\"path\":null,\"seconds\":0}");
   }
 
   JsonDocument status;
@@ -2037,6 +2138,59 @@ void publish_status() {
   status_output->set(current);
 }
 
+// Send the list of the raised alarms when it has changed, and now and then when
+// it has not. It may not fit one websocket message, so it goes out in pages,
+// one at a time. A list is completed before a newer one is started, or alarms
+// that keep changing would never let the last page out.
+void publish_alarms() {
+  static uint32_t disconnected_at_ms = 0;
+  static uint32_t page_at_ms = 0;
+  static uint32_t listed_at_ms = 0;
+  static bool listed = false;  // Since the connection
+  static uint32_t sequence = 0;
+  static size_t next_page = 0;
+  static std::vector<std::string> pages;
+  static std::vector<std::string> sent;
+  const uint32_t now = millis();
+  if (!signalk_connected()) {
+    disconnected_at_ms = now;
+    listed = false;
+    pages.clear();
+    return;
+  }
+  if (now - disconnected_at_ms < kAlarmListDelayMs ||
+      now - page_at_ms < kAlarmPageIntervalMs) {
+    return;
+  }
+  page_at_ms = now;
+
+  if (pages.empty()) {
+    std::vector<std::string> items;
+    for (const auto& [key, alarm] : alarms) {
+      JsonDocument item;
+      fill_notification(item.to<JsonObject>(), alarm.from_signalk, key,
+                        alarm.severity, alarm_status(alarm), alarm.message);
+      items.emplace_back();
+      serializeJson(item, items.back());
+    }
+    if (listed && items == sent && now - listed_at_ms < kStatusHeartbeatMs) {
+      return;
+    }
+    pages = outlook_guardian::join_pages(items, kMaxAlarmPageBytes);
+    sent = std::move(items);
+    listed = true;
+    listed_at_ms = now;
+    next_page = 0;
+    sequence++;
+  }
+  alarms_output->set(String("{\"seq\":") + sequence + ",\"page\":" + next_page +
+                     ",\"pages\":" + pages.size() + ",\"alarms\":[" +
+                     pages[next_page].c_str() + "]}");
+  if (++next_page == pages.size()) {
+    pages.clear();
+  }
+}
+
 void setup_companion() {
   uint8_t mac[6];
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
@@ -2054,6 +2208,17 @@ void setup_companion() {
                      "parameters, to speak it",
                      "", -1.0, true));
   new MessageListener(base + ".message");
+  mute_output = new SKOutputRawJson(
+      base + ".mute", "",
+      new SKMetadata("", "Outlook Guardian mute",
+                     "PUT the path of a notification to mute it for the time "
+                     "set on the device",
+                     "", -1.0, true));
+  new MuteListener(base + ".mute");
+  alarms_output = new SKOutputRawJson(
+      base + ".alarms", "",
+      new SKMetadata("", "Outlook Guardian alarms",
+                     "The alarms raised on an Outlook Guardian device"));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -2251,7 +2416,7 @@ void setup() {
       ->set_title("Speech and alarms")
       ->set_description(
           "Language and voice of the spoken alarms, how they are repeated "
-          "and snoozed, and the welcome message.");
+          "and muted, and the welcome message.");
 
   sources = std::make_shared<SourcesConfig>("/Outlook Guardian/Sources");
   ConfigItem(sources)
@@ -2318,6 +2483,7 @@ void setup() {
     check_access_point_fallback();
     update_display();
     publish_status();
+    publish_alarms();
   });
 }
 
