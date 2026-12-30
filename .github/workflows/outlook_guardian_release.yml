@@ -1,9 +1,9 @@
 name: Outlook Guardian release
 
 # Continuous delivery: pushing a tag such as `outlook-guardian-v1.0.0` builds
-# the firmware and publishes a GitHub release with the flashable images and
-# the board's manufacturing files. A tag with a suffix, such as
-# `outlook-guardian-v1.1.0-rc1`, is published as a pre-release.
+# the firmware and publishes a GitHub release with the flashable images, the
+# packaged Signal K plugin and the board's manufacturing files. A tag with a
+# suffix, such as `outlook-guardian-v1.1.0-rc1`, is published as a pre-release.
 #
 # The tag prefix keeps these releases apart from the SensESP `vX.Y.Z` tags
 # that the fork inherits from upstream.
@@ -41,6 +41,12 @@ jobs:
         run: pip install --upgrade platformio
       - name: Build the firmware
         run: pio run -e pioarduino_esp32s3
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Test the Signal K plugin
+        working-directory: signalk-plugin
+        run: npm test
       - name: Collect the release files
         run: |
           version="${GITHUB_REF_NAME#outlook-guardian-}"
@@ -60,6 +66,9 @@ jobs:
              "$fab/outlook_guardian-positions.csv" \
              "$fab/outlook_guardian-schematic.pdf" \
              "$fab/outlook_guardian-assembly.pdf" dist/
+          # The plugin has a version of its own, in its package.json.
+          (cd signalk-plugin && npm pack --pack-destination ../dist)
+          plugin=$(basename dist/signalk-outlook-guardian-*.tgz)
           (cd dist && sha256sum -- * > SHA256SUMS)
           cat > notes.md <<EOF
           ## Flashing
@@ -76,6 +85,20 @@ jobs:
 
           The board is an ESP32-S3 N16R8 (16 MB flash, 8 MB PSRAM). See the
           [step-by-step guide](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/docs/pages/outlook_guardian/index.md).
+
+          ## Signal K plugin
+
+          On the computer that runs the Signal K server, install the package
+          and restart the server:
+
+          \`\`\`sh
+          cd ~/.signalk && npm install /path/to/$plugin
+          \`\`\`
+
+          See [Signal K plugin](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/docs/pages/outlook_guardian/signalk_plugin.md)
+          for a server in Docker.
+
+          ## Board
 
           The \`outlook_guardian-*\` files are the manufacturing files of board
           revision 0.1, which has not yet been built (CC BY 4.0).
