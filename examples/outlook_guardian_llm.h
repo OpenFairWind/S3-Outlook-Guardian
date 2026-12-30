@@ -159,8 +159,8 @@ inline std::string llm_chat_url(const std::string& base) {
   return url + path;
 }
 
-// Expand the abbreviations common in alarm texts. Small models guess them,
-// and guess wrong: "STBD" became the port side.
+// Expand the abbreviations and symbols common in alarm texts. Small models
+// guess them, and guess wrong: "STBD" became the port side.
 inline std::string llm_expand(const std::string& text) {
   struct Abbreviation {
     const char* shorthand;
@@ -181,6 +181,11 @@ inline std::string llm_expand(const std::string& text) {
       {"PRESS", "pressure", Abbreviation::kExact},
       {"HI", "high", Abbreviation::kExact},
       {"LO", "low", Abbreviation::kExact},
+      // Statistics of a forecast. The voices cannot read Greek letters, and
+      // llm_is_latin() rejects an answer that repeats them.
+      {"\u03bc", "mean", Abbreviation::kExact},
+      {"\u00b5", "mean", Abbreviation::kExact},  // The micro sign
+      {"\u03c3", "standard deviation", Abbreviation::kExact},
       {"C", "degrees Celsius", Abbreviation::kUnit},
       {"V", "volts", Abbreviation::kUnit},
       {"nm", "nautical miles", Abbreviation::kUnit},

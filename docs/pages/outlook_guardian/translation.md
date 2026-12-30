@@ -75,7 +75,7 @@ The [web application of the Signal K plugin](signalk_plugin#received-and-spoken)
 
 **An alarm never depends on the model.** The LED and the display react at once, and the original text is spoken if the translation is late, fails or is rejected. A translation that comes late is spoken as soon as it arrives.
 
-Language models make mistakes. While this was developed, `translategemma:4b` turned "STBD" into the port side and "Man overboard" into "people on board". The device therefore writes out common abbreviations, gives the model the right words for the terms of the sea, and rejects an answer in which
+Language models make mistakes. While this was developed, `translategemma:4b` turned "STBD" into the port side and "Man overboard" into "people on board". The device therefore writes out common abbreviations and the symbols μ (mean) and σ (standard deviation), gives the model the right words for the terms of the sea, and rejects an answer in which
 
 - a number is missing, changed or added,
 - port or starboard is missing, swapped or added,

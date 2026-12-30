@@ -67,6 +67,25 @@ void test_expand(void) {
   assert_text("press Hi, mobile, engage, C", llm_expand("press Hi, mobile, "
                                                         "engage, C"));
   assert_text("température", llm_expand("température"));
+  // Greek letters, and the micro sign that looks like one of them
+  assert_text("mean = -1.02 m, standard deviation=2 m",
+              llm_expand("μ = -1.02 m, σ=2 m"));
+  assert_text("mean = 3", llm_expand("\u00b5 = 3"));
+  assert_text("5 μm", llm_expand("5 μm"));
+}
+
+// The model repeats a symbol it is given, and the answer is then rejected.
+void test_greek_symbols(void) {
+  const char* const notification =
+      "Grounding in 30 s, margin 0.3 m, μ = -1.02 m, σ = 2 m, P = 24%";
+  const std::string prompt = llm_prompt(notification, "it-IT");
+  TEST_ASSERT_FALSE(has(prompt, "μ"));
+  TEST_ASSERT_FALSE(has(prompt, "σ"));
+  TEST_ASSERT_TRUE(accepts(
+      notification,
+      "Rischio di incaglio tra 30 secondi, margine di 0.3 metri, media di "
+      "-1.02 metri, deviazione standard di 2 metri, probabilità del 24%.",
+      "it-IT"));
 }
 
 void test_prompt(void) {
@@ -236,6 +255,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_chat_url);
   RUN_TEST(test_chat_url_invalid);
   RUN_TEST(test_expand);
+  RUN_TEST(test_greek_symbols);
   RUN_TEST(test_prompt);
   RUN_TEST(test_request);
   RUN_TEST(test_parse_response);
