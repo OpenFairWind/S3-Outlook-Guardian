@@ -225,6 +225,18 @@ test('an entry tells what was spoken', () => {
   assert.deepEqual(spokenOf(it), [rejected])
 })
 
+test('a list that changes nothing is not saved again', () => {
+  const it = setup()
+  const report = lister(it)
+  report([DEPTH])
+  report([{ ...DEPTH, state: 'alarm' }])
+  report([])
+  assert.deepEqual(it.shown(), ['Depth 3.2 m: CLEARED', 'Depth 3.2 m: REPLACED'])
+  const { changes } = it
+  report([], { latest: { ...DEPTH, state: 'alarm', status: 'CLEARED' } })
+  assert.equal(it.changes, changes)
+})
+
 test('older firmware does not tell what was spoken', () => {
   const it = setup()
   it.report(BILGE)

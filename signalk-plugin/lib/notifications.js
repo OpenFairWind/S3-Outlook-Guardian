@@ -250,8 +250,12 @@ class NotificationLog {
     const raised = new Set(alarms.map(({ key }) => key))
     for (const entry of device.entries) {
       if (entry.status !== 'CLEARED' && !raised.has(entry.key)) {
-        entry.status = newestOf(device, entry.key) === entry ? 'CLEARED' : 'REPLACED'
-        this.onChange()
+        const status =
+          newestOf(device, entry.key) === entry ? 'CLEARED' : 'REPLACED'
+        if (entry.status !== status) {
+          entry.status = status
+          this.onChange()
+        }
       }
     }
     for (const reported of alarms) {
