@@ -57,9 +57,10 @@ pio test -e native -f "native/test_outlook_guardian*"  # its pure logic
 
 Rules that are easy to break:
 
-- **Device/plugin contract.** Each device owns `outlookGuardian.<id>.status` and
-  `outlookGuardian.<id>.message`. The fields are written and read by
-  `fill_status()`, `receive_message()` and `report_message()` in the firmware, by
+- **Device/plugin contract.** Each device owns `outlookGuardian.<id>.status`,
+  `outlookGuardian.<id>.alarms`, `outlookGuardian.<id>.message` and `outlookGuardian.<id>.mute`. The fields are
+  written and read by `fill_status()`, `receive_message()`, `report_message()`,
+  `receive_mute()` and `publish_alarms()` in the firmware, by
   `signalk-plugin/lib/` (including `openapi.json`) and by
   `signalk-plugin/public/app.js`. Change them together, along with
   `docs/pages/outlook_guardian/signalk_plugin.md`.

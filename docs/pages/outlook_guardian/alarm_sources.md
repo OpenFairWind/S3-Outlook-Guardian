@@ -73,7 +73,7 @@ A button press sends a PUT request over the websocket for each affected notifica
 | Button | Value sent |
 |--------|-----------|
 | Acknowledge | `[]` |
-| Snooze | `["visual"]`; when the snooze time is over, or earlier if the notification changes its state or message, the value it had before |
+| Snooze | `["visual"]`; when the [mute time](usage#mute-times) of the notification is over, or earlier if the notification changes its state or message, the value it had before |
 
 For example, acknowledging `notifications.propulsion.port.temperature` sends:
 
@@ -92,7 +92,7 @@ The Signal K server handles these requests itself; no plugin is needed. The devi
 
 ### Status and messages
 
-Besides the notifications, the device uses two Signal K paths of its own, `outlookGuardian.<id>.status` and `outlookGuardian.<id>.message`. They serve the companion plugin and are described in [Signal K plugin](signalk_plugin#how-it-works). Messages received there are not alarms and do not enter the alarm table.
+Besides the notifications, the device uses four Signal K paths of its own, `outlookGuardian.<id>.status`, `outlookGuardian.<id>.alarms`, `outlookGuardian.<id>.message` and `outlookGuardian.<id>.mute`. They serve the companion plugin and are described in [Signal K plugin](signalk_plugin#how-it-works). Messages received there are not alarms and do not enter the alarm table.
 
 ## NMEA 2000 alerts
 

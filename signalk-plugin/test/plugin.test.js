@@ -166,12 +166,18 @@ test('the plugin follows the deltas and sets the access levels', () => {
   plugin.registerWithRouter({
     access: (level) => {
       const add = (method) => (path, handle) => routes.push({ level, method, path, handle })
-      return { get: add('get'), post: add('post') }
+      return { get: add('get'), post: add('post'), delete: add('delete') }
     }
   })
   assert.deepEqual(
     routes.filter(({ level }) => level === 'readwrite').map(({ method, path }) => method + path),
-    ['post/messages']
+    [
+      'post/messages',
+      'delete/notifications',
+      'delete/notifications/:id',
+      'post/notifications/:id/acknowledge',
+      'post/notifications/:id/mute'
+    ]
   )
   const get = () => {
     const res = {

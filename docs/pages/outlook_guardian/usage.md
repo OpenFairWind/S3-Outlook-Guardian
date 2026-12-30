@@ -22,10 +22,25 @@ With the device on the network, this step adapts it to the vessel and its crew, 
 | Speech speed | 100 | In percent, from 50 to 200. |
 | Volume | 50 | In percent. |
 | Repeat an unacknowledged alarm every | 30 | In seconds. 0 speaks each alarm once. |
-| Snooze time | 5 | In minutes. |
+| Mute an alarm for | 300 | In seconds, from 1 to 86400 (a day). See [Mute times](#mute-times). |
+| Other mute times by Signal K path | *(empty)* | Exceptions, as `path = seconds`, separated by commas. |
 | Speak a welcome message at startup | On | Untick to start silently. |
 | Welcome message | *(empty)* | The sentence spoken at startup. Leave it empty for the standard announcement, "Signal K Outlook Guardian active", in the chosen language. |
 | Speak a step-by-step guide until the device is set up | On | The [spoken setup guide](first_start#the-spoken-guide). Untick to set the device up without it. Takes effect at the next start. |
+
+### Mute times
+
+The *Snooze* button and the MUTE button of the [web application](signalk_plugin#acknowledge-and-mute) keep an alarm quiet for a time, 300 seconds unless you change it. To give some notifications a time of their own, list their Signal K paths:
+
+```
+notifications.mob = 30, notifications.navigation.anchor = 60, notifications.electrical.* = 1800
+```
+
+`*` stands for any text, and `notifications.` is added to a path that does not start with it. **The first path that matches counts**, so put the exceptions before the wildcards that include them. A list with an error in it is refused when you save, and the settings stay as they were. NMEA 2000 alerts always use the general time.
+
+A change applies from the next time an alarm is muted. The snooze time in minutes set in an earlier version of the firmware is kept.
+
+### When changes apply
 
 Changes apply to the next spoken message; no restart is needed. The welcome message is heard at the next start.
 
@@ -75,7 +90,7 @@ Send the device a notification to check the whole chain.
 
 ## 4.4 Try the buttons
 
-1. Press **Snooze**. The speech stops and the LED turns steady red. After the snooze time (5 minutes by default) the alarm is spoken again.
+1. Press **Snooze**. The speech stops and the LED turns steady red. After the mute time (300 seconds by default) the alarm is spoken again.
 2. Press **Acknowledge**. The speech stops for good and the LED stays steady red.
 3. In the Signal K server's *Data Browser*, look at `notifications.test`: its `method` is now an empty list. That is the acknowledgement sent by the device.
 
@@ -136,7 +151,7 @@ Both buttons act on all the alarms that are waiting at that moment. Their effect
 ```mermaid
 flowchart LR
   P(["Pending:<br/>spoken, LED blinking"]) -- Snooze --> S(["Snoozed:<br/>silent, LED steady"])
-  S -- "snooze time over" --> P
+  S -- "mute time over" --> P
   P -- Acknowledge --> A(["Acknowledged:<br/>silent, LED steady"])
   S -- Acknowledge --> A
   A -- "alarm changes" --> P
@@ -146,7 +161,7 @@ flowchart LR
 | Button | Effect |
 |--------|--------|
 | Acknowledge | The alarms are no longer spoken. The LED stays lit, steady, until the conditions clear. |
-| Snooze | The alarms keep quiet for the snooze time. If they are still raised afterwards, they are spoken again. |
+| Snooze | The alarms keep quiet for the [mute time](#mute-times), each for its own. If they are still raised afterwards, they are spoken again. |
 
 While the [spoken setup guide](first_start#the-spoken-guide) is active and there is no alarm to react to, *Acknowledge* repeats the current step and *Snooze* stops the guide.
 

@@ -6,10 +6,12 @@
 // Nothing here depends on Arduino, ESP-IDF or SensESP, so the header is unit
 // tested on the host: pio test -e native -f native/test_outlook_guardian
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace outlook_guardian {
@@ -100,6 +102,76 @@ inline bool glob_match(const char* pattern, const char* text) {
     pattern++;
   }
   return *pattern == '\0';
+}
+
+// How long a muted alarm keeps quiet, in seconds
+constexpr uint32_t kDefaultMuteTime = 300;
+constexpr uint32_t kMaxMuteTime = 24 * 3600;
+
+struct MuteLimit {
+  // A Signal K path, which may contain `*` wildcards
+  std::string pattern;
+  uint32_t seconds;
+};
+
+// Parse a list such as "notifications.mob = 60, navigation.* = 600", separated
+// by commas, semicolons or line breaks. "notifications." is added to the paths
+// that lack it. Returns false, and leaves `limits` alone, if any entry is not
+// valid: a limit must not be dropped unnoticed.
+inline bool parse_mute_limits(const std::string& text,
+                              std::vector<MuteLimit>* limits) {
+  const auto trim = [](const std::string& part) {
+    const size_t first = part.find_first_not_of(" \t\r");
+    return first == std::string::npos
+               ? std::string()
+               : part.substr(first, part.find_last_not_of(" \t\r") - first + 1);
+  };
+  const std::string prefix = "notifications.";
+  std::vector<MuteLimit> parsed;
+  for (size_t start = 0; start <= text.size();) {
+    const size_t end = std::min(text.find_first_of(",;\n", start), text.size());
+    const std::string entry = trim(text.substr(start, end - start));
+    start = end + 1;
+    if (entry.empty()) {
+      continue;
+    }
+    const size_t equals = entry.find('=');
+    if (equals == std::string::npos) {
+      return false;
+    }
+    std::string pattern = trim(entry.substr(0, equals));
+    const std::string number = trim(entry.substr(equals + 1));
+    if (pattern.empty() ||
+        pattern.find_first_of(" \t") != std::string::npos || number.empty() ||
+        number.size() > 5 ||
+        number.find_first_not_of("0123456789") != std::string::npos) {
+      return false;
+    }
+    uint32_t seconds = 0;
+    for (const char digit : number) {
+      seconds = seconds * 10 + (digit - '0');
+    }
+    if (seconds < 1 || seconds > kMaxMuteTime) {
+      return false;
+    }
+    if (pattern.rfind(prefix, 0) != 0) {
+      pattern = prefix + pattern;
+    }
+    parsed.push_back({pattern, seconds});
+  }
+  *limits = std::move(parsed);
+  return true;
+}
+
+// The limit of the first entry that matches the path, or else the default.
+inline uint32_t mute_time(const std::vector<MuteLimit>& limits,
+                          const std::string& path, uint32_t default_seconds) {
+  for (const MuteLimit& limit : limits) {
+    if (glob_match(limit.pattern.c_str(), path.c_str())) {
+      return limit.seconds;
+    }
+  }
+  return default_seconds;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -275,6 +347,25 @@ inline bool speech_due(bool spoken, uint32_t spoken_at_ms,
 // that would be spoken instead, kNone if there is none.
 inline bool continues_alarm(bool due, Severity current, Severity next) {
   return due && next <= current;
+}
+
+// Join the items with commas into pages of at most `max_bytes` bytes, in order.
+// An item that is longer than that gets a page of its own. There is always at
+// least one page, which is empty if there are no items.
+inline std::vector<std::string> join_pages(
+    const std::vector<std::string>& items, size_t max_bytes) {
+  std::vector<std::string> pages(1);
+  for (const std::string& item : items) {
+    if (!pages.back().empty() &&
+        pages.back().size() + 1 + item.size() > max_bytes) {
+      pages.emplace_back();
+    }
+    if (!pages.back().empty()) {
+      pages.back() += ',';
+    }
+    pages.back() += item;
+  }
+  return pages;
 }
 
 // Split a text into the pieces it is spoken in, of at most `max_bytes` bytes

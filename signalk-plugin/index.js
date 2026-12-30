@@ -1,7 +1,11 @@
 'use strict'
 
+const { join } = require('node:path')
 const { DeviceRegistry, PREFIX } = require('./lib/devices')
-const { Messenger, RequestError } = require('./lib/messages')
+const { RequestError } = require('./lib/errors')
+const { Messenger } = require('./lib/messages')
+const { NotificationLog } = require('./lib/notifications')
+const { LogFile } = require('./lib/storage')
 const openApi = require('./lib/openapi.json')
 
 const DEFAULT_OFFLINE_AFTER_S = 45
@@ -9,6 +13,8 @@ const DEFAULT_OFFLINE_AFTER_S = 45
 module.exports = (app) => {
   let registry = null
   let messenger = null
+  let notifications = null
+  let logFile = null
   let unsubscribes = []
   let statusTimer = null
 
@@ -23,8 +29,13 @@ module.exports = (app) => {
           if (registry.update(id, value, update.timestamp)) {
             messenger.deviceRestarted(id)
           }
+          notifications.update(id, value, update.timestamp)
         } else if (leaf === 'message' && value && value.id) {
           messenger.progress(value.id, id, value.state, value.reason)
+        } else if (leaf === 'alarms' && value) {
+          notifications.alarmsReported(id, value, update.timestamp)
+        } else if (leaf === 'mute' && value) {
+          notifications.muteReported(id, value, update.timestamp)
         }
       }
     }
@@ -87,6 +98,21 @@ module.exports = (app) => {
       messenger = new Messenger(registry, (path, value, onUpdate) =>
         app.putSelfPath(path, value, onUpdate)
       )
+      notifications = new NotificationLog({
+        isOnline: (id) => Boolean(registry?.describe(id)?.online),
+        lookup: (path) => app.getSelfPath(path)?.value,
+        put: (path, value) => app.putSelfPath(path, value, () => {}),
+        deliver: (path, value) => messenger.deliver(path, value),
+        onChange: () => logFile?.changed()
+      })
+      if (app.getDataDirPath) {
+        logFile = new LogFile(
+          join(app.getDataDirPath(), 'notifications.json'),
+          notifications,
+          (error) => app.error(error)
+        )
+        logFile.load()
+      }
       app.subscriptionmanager.subscribe(
         {
           context: 'vessels.self',
@@ -104,8 +130,11 @@ module.exports = (app) => {
       clearInterval(statusTimer)
       unsubscribes.forEach((unsubscribe) => unsubscribe())
       unsubscribes = []
+      logFile?.close()
+      logFile = null
       registry = null
       messenger = null
+      notifications = null
     },
 
     registerWithRouter(router) {
@@ -139,6 +168,41 @@ module.exports = (app) => {
           const failed = record.devices.every(({ state }) => state === 'failed')
           res.status(failed ? 503 : 202).json(record)
         })
+      )
+
+      access('readonly').get(
+        '/notifications',
+        handler((req, res) => res.json(notifications.list(req.query.device)))
+      )
+      access('readwrite').delete(
+        '/notifications',
+        handler((req, res) => {
+          const { device } = req.query
+          if (typeof device !== 'string' || device === '') {
+            throw new RequestError(400, 'device must be the id of a device')
+          }
+          notifications.clear(device)
+          res.status(204).end()
+        })
+      )
+      access('readwrite').delete(
+        '/notifications/:id',
+        handler((req, res) => {
+          notifications.remove(req.params.id)
+          res.status(204).end()
+        })
+      )
+      access('readwrite').post(
+        '/notifications/:id/acknowledge',
+        handler(async (req, res) =>
+          res.json(await notifications.acknowledge(req.params.id))
+        )
+      )
+      access('readwrite').post(
+        '/notifications/:id/mute',
+        handler(async (req, res) =>
+          res.json(await notifications.mute(req.params.id))
+        )
       )
     },
 

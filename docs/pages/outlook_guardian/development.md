@@ -37,7 +37,7 @@ These notes are for maintainers who change or extend the firmware. They compleme
 - `handle_n2k_message()` collects the NMEA 2000 alert messages, and `raise_n2k_alarms()` turns them into alarms once their sentence can be composed.
 - `process_alarms()` runs ten times a second. It wakes up snoozed alarms, picks the next alarm to speak and updates the LED. `continue_alarm()` speaks a long alarm one piece at a time.
 - `process_translations()` gets the alarms translated by the language model set in `TranslationConfig`. `translation_task()` makes the requests, so that a slow server does not hold up the event loop.
-- `acknowledge_alarms()` and `snooze_alarms()` are called by the buttons.
+- `acknowledge_alarms()` and `snooze_alarms()` are called by the buttons. `mute_alarm()` snoozes one alarm, for the time that `mute_time()` finds for its path.
 - `update_display()` draws the network and stream status and `latest_notification` on the SSD1306 display, if one answers on the I2C bus. It sends a frame only when the picture has changed. Without a display it does nothing but look for one every ten seconds.
 - `outlook_guardian_logic.h` contains the decisions that need no hardware: the mapping of Signal K states and NMEA 2000 alert types to severities, glob matching of notification paths, the NMEA 2000 alert identity, the speech ordering and repetition rules, UTF-8 to CP437 conversion and word wrapping for the display.
 - `receive_message()` checks and queues a message received as a PUT on `outlookGuardian.<id>.message`, `process_messages()` speaks the queue one piece at a time, and `publish_status()` sends the status to the server when it has changed and every 15 seconds. `setup_companion()` creates the paths.
@@ -146,9 +146,9 @@ A new decision rule belongs in `outlook_guardian_logic.h` together with a test, 
 
 | Place | Role |
 |-------|------|
-| `fill_status()`, `receive_message()` and `report_message()` in `outlook_guardian.cpp` | Produces the status, takes the messages and reports on them |
-| `signalk-plugin/lib/` | Validates the requests, delivers them, and describes the API in `openapi.json` |
-| `signalk-plugin/public/app.js` | Shows the status |
+| `fill_status()`, `receive_message()`, `report_message()`, `receive_mute()` and `publish_alarms()` in `outlook_guardian.cpp` | Produces the status, takes the messages and the requests to mute, and reports on them |
+| `signalk-plugin/lib/` | Validates the requests, delivers them, logs the alarms, and describes the API in `openapi.json` |
+| `signalk-plugin/public/app.js` | Shows the status and the notifications |
 
 The languages and voices are part of the status, so the plugin and the web application follow the firmware without a change.
 

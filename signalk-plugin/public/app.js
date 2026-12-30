@@ -12,6 +12,17 @@ const ALARM_STATES = {
   alarm: 'Alarm',
   emergency: 'Emergency'
 }
+const SEVERITIES = Object.keys(ALARM_STATES)
+
+const STATUSES = {
+  ACTIVE: 'Active',
+  SNOOZED: 'Snoozed',
+  SILENCED: 'Muted',
+  ACK: 'Acknowledged',
+  CLEARED: 'Cleared',
+  REPLACED: 'Changed since'
+}
+const LOGIN_CHECK_MS = 30000
 
 const $ = (id) => document.getElementById(id)
 const form = $('speak')
@@ -31,7 +42,7 @@ async function request(path, options) {
   if (response.status === 401 || response.status === 403) {
     throw new Error(
       options
-        ? 'Log in to the Signal K server with read/write permission to send messages.'
+        ? 'Log in to the Signal K server with read/write permission to do this.'
         : 'Log in to the Signal K server to see the devices.'
     )
   }
@@ -90,46 +101,162 @@ function address(ip) {
   return link
 }
 
-function deviceCard(device) {
+const known = (names, name, other) => (Object.hasOwn(names, name) ? names[name] : other)
+
+function button(label, className, onClick) {
+  const node = element('button', className, label)
+  node.type = 'button'
+  node.addEventListener('click', async () => {
+    node.disabled = true
+    try {
+      await onClick()
+      showError('action')
+    } catch (error) {
+      showError('action', error)
+    } finally {
+      node.disabled = false
+    }
+    refresh()
+  })
+  return node
+}
+
+const act = (id, action) =>
+  request(`/notifications/${encodeURIComponent(id)}/${action}`, { method: 'POST' })
+
+function time(date) {
+  const node = element('time', '', new Date(date).toLocaleString())
+  node.dateTime = date
+  return node
+}
+
+function statusText(status, mutedUntil) {
+  if (!mutedUntil) {
+    return known(STATUSES, status, status)
+  }
+  const until = new Date(mutedUntil)
+  const sameDay = until.toDateString() === new Date().toDateString()
+  return `Muted until ${sameDay ? until.toLocaleTimeString() : until.toLocaleString()}`
+}
+
+function currentNotification({
+  id, source, key, state, status, message, raisedAt, mutedUntil
+}) {
+  const severity = Object.hasOwn(ALARM_STATES, state) ? state : 'alert'
+  const node = element(
+    'div',
+    `notification ${severity} ${status === 'ACTIVE' ? 'active' : 'handled'}`,
+    element(
+      'div',
+      'head',
+      element('strong', '', ALARM_STATES[severity]),
+      element('span', '', statusText(status, mutedUntil))
+    ),
+    element('p', 'message', message || key),
+    element('small', '', time(raisedAt), ` · ${key}`)
+  )
+  if (canWrite && source === 'signalk') {
+    const ack = button('ACK', '', () => act(id, 'acknowledge'))
+    ack.title = 'Acknowledge: stop the sound on all the devices'
+    ack.disabled = status === 'ACK'
+    const mute = button('MUTE', 'secondary', () => act(id, 'mute'))
+    mute.title = 'Stop the sound on all the devices for the time set on this one'
+    mute.disabled = status !== 'ACTIVE'
+    node.append(element('div', 'actions', ack, mute))
+  }
+  return node
+}
+
+function renderCurrent({ current, raised, listed }) {
+  const nodes = current.map(currentNotification)
+  if (nodes.length === 0 && !raised) {
+    nodes.push(element('p', 'quiet', 'No current notification'))
+  }
+  // The list of the device follows its status, a few seconds later if it has
+  // just connected. Older firmware only tells about its latest notification.
+  const missing = raised - current.length
+  if (missing > 0) {
+    nodes.push(
+      element(
+        'p',
+        'missing',
+        listed
+          ? `${missing} more raised, waiting for the list of the device`
+          : `${missing} more raised on the device, not shown here. Use the buttons of the device.`
+      )
+    )
+  }
+  return nodes
+}
+
+function logEntry({ id, key, state, status, message, raisedAt }) {
+  const severity = Object.hasOwn(ALARM_STATES, state) ? state : 'alert'
+  const node = element(
+    'li',
+    '',
+    element(
+      'div',
+      '',
+      element('strong', severity, ALARM_STATES[severity]),
+      ` ${message || key}`,
+      element('small', '', time(raisedAt), ` · ${known(STATUSES, status, status)} · ${key}`)
+    )
+  )
+  if (canWrite) {
+    const remove = button('Delete', 'small', () =>
+      request(`/notifications/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    )
+    remove.setAttribute('aria-label', `Delete: ${message || key}`)
+    node.append(remove)
+  }
+  return node
+}
+
+function renderLog({ device, previous }) {
+  if (previous.length === 0) {
+    return [element('p', 'quiet', 'None')]
+  }
+  const nodes = [element('ul', '', ...previous.map(logEntry))]
+  if (canWrite) {
+    nodes.push(
+      button('Delete all', 'small', async () => {
+        if (window.confirm('Delete all the previous notifications of this device?')) {
+          await request(`/notifications?device=${encodeURIComponent(device)}`, {
+            method: 'DELETE'
+          })
+        }
+      })
+    )
+  }
+  return nodes
+}
+
+function renderHead({ name, id, online }) {
+  return [
+    element('div', '', element('h2', '', name), element('span', 'id', id)),
+    element('strong', online ? 'normal' : 'alarm', online ? 'Online' : 'Offline')
+  ]
+}
+
+function renderFacts(device) {
   const alarms = device.alarms || {}
   const speech = device.speech || {}
   const state = Object.hasOwn(ALARM_STATES, alarms.state)
     ? alarms.state
     : 'normal'
-  const card = element(
-    'article',
-    device.online ? 'card' : 'card offline',
-    element(
-      'div',
-      'head',
-      element('div', '', element('h2', '', device.name), element('span', 'id', device.id)),
-      element('strong', device.online ? 'normal' : 'alarm', device.online ? 'Online' : 'Offline')
-    )
-  )
+  const nodes = []
   if (!device.online) {
-    card.append(
+    nodes.push(
       element('p', '', `Last heard of on ${new Date(device.lastSeen).toLocaleString()}. What follows was true then.`)
     )
   }
-  card.append(
+  nodes.push(
     element(
       'p',
       `state ${state}`,
       ALARM_STATES[state] +
         (alarms.raised > 0 ? ` – ${alarms.raised} raised, ${alarms.pending} waiting` : '')
-    )
-  )
-  const latest = device.latest
-  card.append(
-    element(
-      'p',
-      'latest',
-      latest
-        ? `Latest (${latest.status}): ${latest.message || latest.key}`
-        : 'No notifications yet'
-    )
-  )
-  card.append(
+    ),
     details([
       [
         'Audio',
@@ -148,7 +275,61 @@ function deviceCard(device) {
       ['Running for', duration(device.uptime)]
     ])
   )
-  return card
+  return nodes
+}
+
+// Draw a part of a card only when what it shows has changed: the user may be
+// about to press a button in it, or be scrolling the log.
+function part(node, render) {
+  let shown = null
+  return {
+    node,
+    show(data) {
+      const current = JSON.stringify([data, canWrite])
+      if (current !== shown) {
+        shown = current
+        node.replaceChildren(...render(data))
+      }
+    }
+  }
+}
+
+function createCard() {
+  const head = part(element('div', 'head'), renderHead)
+  const current = part(element('div', 'current'), renderCurrent)
+  current.node.setAttribute('aria-live', 'polite')
+  const facts = part(element('div', 'facts'), renderFacts)
+  const title = element('summary', '')
+  const log = part(element('div', 'log'), renderLog)
+  const node = element(
+    'article',
+    'card',
+    head.node,
+    current.node,
+    facts.node,
+    element('details', '', title, log.node)
+  )
+  return {
+    node,
+    show(device) {
+      const { id, name, online, alarms } = device
+      const own = notifications.filter((notification) => notification.device === id)
+      const raised = own
+        .filter((notification) => notification.current)
+        .sort((a, b) => SEVERITIES.indexOf(b.state) - SEVERITIES.indexOf(a.state))
+      const previous = own.filter((notification) => !notification.current)
+      node.className = online ? 'card' : 'card offline'
+      head.show({ name, id, online })
+      current.show({
+        current: raised,
+        raised: (online && Number(alarms?.raised)) || 0,
+        listed: alarms?.listed === true
+      })
+      facts.show(online ? { ...device, lastSeen: null } : device)
+      title.textContent = `Previous notifications (${previous.length})`
+      log.show({ device: id, previous })
+    }
+  }
 }
 
 // Replace the options only when they change, or an open list would close.
@@ -166,6 +347,9 @@ function setOptions(select, options) {
 }
 
 let devices = []
+let notifications = []
+// Only decides which buttons to show: the server checks every request.
+let canWrite = false
 
 function updateForm() {
   setOptions(form.elements.device, [
@@ -188,15 +372,27 @@ function updateForm() {
   }
 }
 
-let shownDevices = ''
+const cards = new Map()
 function showDevices() {
   const online = devices.filter((device) => device.online).length
   $('summary').textContent = devices.length > 0 ? `${online} of ${devices.length} online` : ''
   $('empty').hidden = devices.length > 0
-  const current = JSON.stringify(devices)
-  if (current !== shownDevices) {
-    shownDevices = current
-    $('devices').replaceChildren(...devices.map(deviceCard))
+  for (const id of cards.keys()) {
+    if (!devices.some((device) => device.id === id)) {
+      cards.delete(id)
+    }
+  }
+  const nodes = devices.map((device) => {
+    if (!cards.has(device.id)) {
+      cards.set(device.id, createCard())
+    }
+    const card = cards.get(device.id)
+    card.show(device)
+    return card.node
+  })
+  const shown = [...$('devices').children]
+  if (nodes.length !== shown.length || nodes.some((node, i) => node !== shown[i])) {
+    $('devices').replaceChildren(...nodes)
   }
   updateForm()
 }
@@ -226,11 +422,13 @@ function showMessages(messages) {
 
 async function refresh() {
   try {
-    const [deviceList, messages] = await Promise.all([
+    const [deviceList, messages, notificationList] = await Promise.all([
       request('/devices'),
-      request('/messages')
+      request('/messages'),
+      request('/notifications')
     ])
     devices = deviceList
+    notifications = notificationList
     showDevices()
     showMessages(messages)
     showError('refresh')
@@ -272,7 +470,23 @@ form.addEventListener('submit', async (event) => {
   refresh()
 })
 
+async function checkLogin() {
+  try {
+    const response = await fetch('/skServer/loginStatus', { cache: 'no-store' })
+    const { authenticationRequired, userLevel } = await response.json()
+    canWrite =
+      authenticationRequired === false || ['readwrite', 'admin'].includes(userLevel)
+  } catch {
+    // Keep what is known: refresh() reports a server that does not answer.
+  }
+}
+
+let loginCheckedAt = -Infinity
 async function run() {
+  if (performance.now() - loginCheckedAt > LOGIN_CHECK_MS) {
+    loginCheckedAt = performance.now()
+    await checkLogin()
+  }
   await refresh()
   setTimeout(run, REFRESH_MS)
 }

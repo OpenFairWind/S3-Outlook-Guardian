@@ -2,8 +2,8 @@
   "openapi": "3.0.0",
   "info": {
     "title": "Outlook Guardian",
-    "version": "0.1.0",
-    "description": "Status of the Outlook Guardian devices on board, and spoken messages."
+    "version": "0.2.0",
+    "description": "Status of the Outlook Guardian devices on board, their notifications, and spoken messages."
   },
   "servers": [{ "url": "/plugins/outlook-guardian" }],
   "paths": {
@@ -91,6 +91,73 @@
           "404": { "$ref": "#/components/responses/Error" }
         }
       }
+    },
+    "/notifications": {
+      "get": {
+        "summary": "List the notifications the devices have received, newest first, at most 100 per device",
+        "parameters": [
+          { "name": "device", "in": "query", "description": "Id of a device. All of them if left out.", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "The notifications",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Notification" } }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete all the previous notifications of a device",
+        "description": "Those still raised are kept.",
+        "parameters": [
+          { "name": "device", "in": "query", "required": true, "description": "Id of the device", "schema": { "type": "string" } }
+        ],
+        "responses": { "204": { "description": "Deleted" }, "400": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/notifications/{id}": {
+      "delete": {
+        "summary": "Delete a previous notification",
+        "description": "Refused with 409 while it is still raised.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": { "204": { "description": "Deleted" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/notifications/{id}/acknowledge": {
+      "post": {
+        "summary": "Acknowledge a notification",
+        "description": "Stops the sound on all the devices, like the acknowledge button of a device.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": {
+            "description": "The server has taken the request. The status follows when the device has reported it.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Notification" } } }
+          },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "502": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/notifications/{id}/mute": {
+      "post": {
+        "summary": "Mute a notification",
+        "description": "Stops the sound on all the devices without acknowledging, for the time set in the settings of the device. Answers when the device has confirmed. The device must be online.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": {
+            "description": "The server has taken the request. The status follows when the device has reported it.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Notification" } } }
+          },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "502": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" }
+        }
+      }
     }
   },
   "components": {
@@ -144,6 +211,29 @@
           }
         }
       },
+      "Notification": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "device": { "type": "string", "description": "Id of the device that received it" },
+          "current": { "type": "boolean", "description": "Whether it is still raised" },
+          "source": { "type": "string", "enum": ["signalk", "n2k"] },
+          "key": { "type": "string", "description": "The Signal K path, or the identity of the NMEA 2000 alert" },
+          "state": { "type": "string", "enum": ["alert", "warn", "alarm", "emergency"] },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "ACK", "SNOOZED", "SILENCED", "CLEARED", "REPLACED"],
+            "description": "REPLACED: the notification has since been raised anew with another state or message"
+          },
+          "message": { "type": "string" },
+          "raisedAt": { "type": "string", "format": "date-time" },
+          "mutedUntil": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the sound comes back, if it was muted with this API"
+          }
+        }
+      },
       "Device": {
         "type": "object",
         "properties": {
@@ -176,7 +266,8 @@
             "properties": {
               "state": { "type": "string", "enum": ["normal", "alert", "warn", "alarm", "emergency"] },
               "raised": { "type": "number" },
-              "pending": { "type": "number", "description": "Neither acknowledged nor snoozed" }
+              "pending": { "type": "number", "description": "Neither acknowledged nor snoozed" },
+              "listed": { "type": "boolean", "description": "Whether the device lists all its alarms. Older firmware only has `latest`." }
             }
           },
           "latest": {

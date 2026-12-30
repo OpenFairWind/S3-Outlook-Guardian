@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "../../../examples/outlook_guardian_logic.h"
 
@@ -253,6 +254,51 @@ void test_notification_words(void) {
   TEST_ASSERT_EQUAL_STRING("", notification_words("notifications.").c_str());
 }
 
+void test_mute_limits(void) {
+  std::vector<MuteLimit> limits;
+  TEST_ASSERT_TRUE(parse_mute_limits(
+      " notifications.mob=60 , navigation.anchor = 30;\n navigation.* = 600,",
+      &limits));
+  TEST_ASSERT_EQUAL(3, limits.size());
+  const auto time = [&limits](const char* path) {
+    return mute_time(limits, path, kDefaultMuteTime);
+  };
+  TEST_ASSERT_EQUAL(60, time("notifications.mob"));
+  // The first match counts.
+  TEST_ASSERT_EQUAL(30, time("notifications.navigation.anchor"));
+  TEST_ASSERT_EQUAL(600, time("notifications.navigation.gnss.lost"));
+  TEST_ASSERT_EQUAL(300, time("notifications.bilge"));
+  TEST_ASSERT_EQUAL(300, time("n2k:3/4/12/0/0/1/2"));
+  TEST_ASSERT_TRUE(parse_mute_limits("* = 86400", &limits));
+  TEST_ASSERT_EQUAL(86400, time("notifications.bilge"));
+  TEST_ASSERT_TRUE(parse_mute_limits("", &limits));
+  TEST_ASSERT_EQUAL(0, limits.size());
+}
+
+void test_mute_limits_not_valid(void) {
+  std::vector<MuteLimit> limits = {{"notifications.*", 10}};
+  for (const char* text :
+       {"mob", "mob =", "= 60", "=", "mob = 0", "mob = 86401", "mob = -1",
+        "mob = 1.5", "mob = 60 s", "mob = 4294967297", "a b = 60",
+        "mob = 60 bilge = 30", "bilge = 30, mob"}) {
+    TEST_ASSERT_FALSE_MESSAGE(parse_mute_limits(text, &limits), text);
+  }
+  TEST_ASSERT_EQUAL(1, limits.size());
+}
+
+void test_join_pages(void) {
+  auto pages = join_pages({}, 10);
+  TEST_ASSERT_EQUAL(1, pages.size());
+  TEST_ASSERT_EQUAL_STRING("", pages[0].c_str());
+  // Exactly full, then one that is too long, then the rest
+  pages = join_pages({"1234", "56789", "a", "0123456789ab", "b"}, 10);
+  TEST_ASSERT_EQUAL(4, pages.size());
+  TEST_ASSERT_EQUAL_STRING("1234,56789", pages[0].c_str());
+  TEST_ASSERT_EQUAL_STRING("a", pages[1].c_str());
+  TEST_ASSERT_EQUAL_STRING("0123456789ab", pages[2].c_str());
+  TEST_ASSERT_EQUAL_STRING("b", pages[3].c_str());
+}
+
 void test_continues_alarm(void) {
   TEST_ASSERT_TRUE(continues_alarm(true, Severity::kAlarm, Severity::kNone));
   TEST_ASSERT_TRUE(continues_alarm(true, Severity::kAlarm, Severity::kWarn));
@@ -271,6 +317,8 @@ int main(int argc, char** argv) {
   RUN_TEST(test_glob_exact);
   RUN_TEST(test_glob_wildcards);
   RUN_TEST(test_glob_backtracking);
+  RUN_TEST(test_mute_limits);
+  RUN_TEST(test_mute_limits_not_valid);
   RUN_TEST(test_n2k_severity);
   RUN_TEST(test_n2k_states);
   RUN_TEST(test_n2k_key_identity);
@@ -289,6 +337,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_capitalize);
   RUN_TEST(test_device_id);
   RUN_TEST(test_notification_words);
+  RUN_TEST(test_join_pages);
   RUN_TEST(test_continues_alarm);
   RUN_TEST(test_split_speech_short);
   RUN_TEST(test_split_speech_at_sentences);

@@ -28,12 +28,14 @@ flowchart LR
   SK <-- WebSocket --> B["Device og41f09e<br/>helm"]
 ```
 
-The devices and the plugin only talk through Signal K. Each device has two paths of its own, named after its **device id**, `og` followed by the last six digits of its MAC address:
+The devices and the plugin only talk through Signal K. Each device has four paths of its own, named after its **device id**, `og` followed by the last six digits of its MAC address:
 
 | Path | Content |
 |------|---------|
 | `outlookGuardian.<id>.status` | The state of the device. Sent within about a second of a change, and at least every 15 seconds. |
+| `outlookGuardian.<id>.alarms` | All the alarms raised on the device, in pages. Sent when they change, and at least every 15 seconds. |
 | `outlookGuardian.<id>.message` | What became of the latest message. A PUT on this path speaks a message. |
+| `outlookGuardian.<id>.mute` | The latest notification muted this way, and for how long. A PUT on this path mutes a notification. |
 
 The devices do not talk to each other and need no list of their peers, so any number of them can share a server.
 
@@ -50,6 +52,22 @@ cd ~/.signalk && npm install /path/to/S3-Outlook-Guardian/signalk-plugin
 1. Restart the Signal K server.
 2. In its admin interface, open *Server → Plugin Config*, find **Outlook Guardian**, enable it and submit.
 3. Open *Webapps → Outlook Guardian*, or go to `http://<server>:3000/signalk-outlook-guardian/`.
+
+### With the server in Docker
+
+The container cannot see the repository, so it needs a package of the plugin. With a container named `signalk-server`:
+
+```bash
+cd /path/to/S3-Outlook-Guardian/signalk-plugin && npm pack
+docker exec signalk-server mkdir -p /home/node/.signalk/local-packages
+docker cp signalk-outlook-guardian-0.2.0.tgz signalk-server:/home/node/.signalk/local-packages/
+docker exec -w /home/node/.signalk signalk-server npm install ./local-packages/signalk-outlook-guardian-0.2.0.tgz
+docker restart signalk-server
+```
+
+This installs a copy. **Do it again after every update of the plugin**: restarting the server alone keeps the old version. The configuration folder has to be on a volume, or the plugin is lost with the container.
+
+### Settings
 
 The only setting is how long after its last report a device is shown as offline, 45 seconds by default.
 
@@ -72,14 +90,36 @@ All the devices that subscribe to a notification speak it. Acknowledging or snoo
 There is one card per device, updated every two seconds:
 
 - whether it is online, and when it was last heard of if it is not,
+- the current notifications, that is those still raised, the most severe first, with their state, as on the [display](usage#display),
 - the most severe alarm raised, how many are raised and how many are waiting for a reaction,
-- the latest notification and its state, as on the [display](usage#display),
 - whether the audio output works, whether it is speaking and how many messages are waiting,
-- its voice settings, NMEA 2000 traffic, display, address, WiFi signal and running time.
+- its voice settings, NMEA 2000 traffic, display, address, WiFi signal and running time,
+- the log of its previous notifications.
 
 What is shown for an offline device is its last known state.
 
-The form below the cards speaks a message on one device or on all those online. If the server has security enabled, log in to it first: seeing the devices takes read permission, speaking read/write permission.
+The form below the cards speaks a message on one device or on all those online. If the server has security enabled, log in to it first: seeing the devices takes read permission; speaking, acknowledging, muting and deleting take read/write or admin permission. The buttons are not shown to a user who may not use them.
+
+### Acknowledge and mute
+
+| Button | Effect | `method` of the notification |
+|--------|--------|------------------------------|
+| **ACK** | Acknowledges the notification, like the *Acknowledge* button of the device | `[]` |
+| **MUTE** | Stops the sound for a time, like the *Snooze* button of the device | `["visual"]`, then the value it had before |
+
+Both act on the one notification they belong to, whereas the buttons of a device act on all its alarms. Both change the notification on the server, and so silence it on every device. The LED stays lit until the condition clears.
+
+The mute time is 300 seconds, unless you set another one [on the device](usage#mute-times), for all the notifications or by Signal K path. The device whose card the button is on applies its own mute time, and then turns the sound back on for all of them. The card shows until when. A notification that changes is announced again at once.
+
+MUTE needs the device to be online and to run firmware that has mute times; the web application says so if it is not possible. ACK works in any case.
+
+The device lists all its alarms, up to 32. Just after it has connected the list takes about five seconds; until then the card says how many are missing. Older firmware reports only its latest notification, so of several that arrive within a second the web application shows only the last. The card says how many more there are; react to those with the buttons of the device.
+
+### Previous notifications
+
+The log has the time, severity, message and last known state of up to 100 notifications per device; the oldest is dropped first. A message in which only the numbers change, such as a depth, stays one entry. *Changed since* means that the same notification was later raised with another severity or message.
+
+A user with read/write or admin permission can delete one entry or all of them. A notification that is still raised cannot be deleted. The log is kept in `notifications.json` in the data folder of the plugin and survives a restart of the server. It is written at most every 10 seconds, so a power cut can lose the latest changes.
 
 ## API
 
@@ -92,10 +132,15 @@ The API is at `/plugins/outlook-guardian` on the Signal K server. The server giv
 | `POST /messages` | Read/Write | Speaks a message |
 | `GET /messages` | Read | The latest 100 messages, newest first |
 | `GET /messages/{id}` | Read | One message, and what became of it on each device |
+| `GET /notifications?device={id}` | Read | The notifications of a device, newest first. Those of all the devices without `device`. |
+| `POST /notifications/{id}/acknowledge` | Read/Write | Acknowledges a notification |
+| `POST /notifications/{id}/mute` | Read/Write | Mutes a notification for the time set on the device |
+| `DELETE /notifications/{id}` | Read/Write | Deletes a previous notification |
+| `DELETE /notifications?device={id}` | Read/Write | Deletes all the previous notifications of a device |
 
 With security enabled, a program identifies itself with a Signal K token in the `Authorization: Bearer …` header. It gets one with an [access request](https://signalk.org/specification/1.7.0/doc/access_requests.html), like any other Signal K client.
 
-The permissions in the table rely on servers that let a plugin set them; version 2.38.2 is the one tested. On an older server that does not, the whole API requires an administrator.
+The permissions in the table rely on servers that let a plugin set them; versions 2.31.1 and 2.38.2 have been tested. On an older server that does not, the whole API requires an administrator.
 
 ### Speak a message
 
@@ -151,6 +196,24 @@ The answer comes once every device has accepted the message or failed to, not wh
 
 The messages are kept in memory and forgotten when the server restarts.
 
+### Notifications
+
+```json
+{
+  "id": "5b0c8a52-6f0e-4a43-9f0c-0a4f3f6f5a10",
+  "device": "og41f09e",
+  "current": true,
+  "source": "signalk",
+  "key": "notifications.electrical.batteries.house",
+  "state": "alarm",
+  "status": "ACTIVE",
+  "message": "House battery low",
+  "raisedAt": "2026-12-30T10:43:18.998Z"
+}
+```
+
+`current` tells whether the notification is still raised. The `status` is `ACTIVE`, `SNOOZED`, `SILENCED`, `ACK`, `CLEARED` or `REPLACED`. After a request to acknowledge or mute, it follows within about a second, when the device has reported it. A request that no longer fits the notification, because it has cleared or changed meanwhile, is answered with status 409. Muting also fails with 409 if the firmware of the device is too old, with 502 if the device does not confirm, and with 503 if it is offline. `mutedUntil` tells when the sound of a notification muted through the API comes back.
+
 ### Without the plugin
 
 A Signal K client can also address one device directly, with a PUT over HTTP or WebSocket. The value is the text, or an object with the fields `text`, `id`, `language`, `voice`, `speed` and `volume`:
@@ -162,6 +225,8 @@ curl -X PUT http://localhost:3000/signalk/v1/api/vessels/self/outlookGuardian/og
 ```
 
 The progress is then reported on the same path, as `{"id": "lunch-1", "state": "spoken"}`.
+
+To mute a notification, PUT its path to `outlookGuardian/og41f09e/mute`: `{"value": {"path": "notifications.bilge", "state": "alarm"}}`. With the optional `state`, the device refuses if the severity is no longer the one given. It reports `{"path": "notifications.bilge", "seconds": 300}`, or 0 seconds and a `reason`.
 
 ## Messages and alarms
 
