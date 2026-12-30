@@ -47,7 +47,7 @@ The plugin has no dependencies and is not published on npm. Install it from a co
 cd ~/.signalk && npm install /path/to/S3-Outlook-Guardian/signalk-plugin
 ```
 
-`~/.signalk` is the default configuration folder of the server. npm links to the folder, so keep it in place. Then:
+`~/.signalk` is the default configuration folder of the server. npm links to the folder, so keep it in place. Instead of the folder you can give the path of the package `signalk-outlook-guardian-<version>.tgz` from a [release](https://github.com/OpenFairWind/S3-Outlook-Guardian/releases), which is copied. Then:
 
 1. Restart the Signal K server.
 2. In its admin interface, open *Server → Plugin Config*, find **Outlook Guardian**, enable it and submit.

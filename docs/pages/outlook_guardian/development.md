@@ -167,13 +167,13 @@ flowchart LR
   end
   FW --> ART[("firmware artifact")]
   TAG["tag outlook-guardian-vX.Y.Z"] --> REL["outlook_guardian_release.yml"]
-  REL --> GHR[("GitHub release:<br/>factory and app images,<br/>gerbers, BOM, PDFs, SHA256SUMS")]
+  REL --> GHR[("GitHub release:<br/>factory and app images,<br/>Signal K plugin, gerbers, BOM, PDFs, SHA256SUMS")]
 ```
 
 | Workflow | Trigger | What it checks or produces |
 |----------|---------|----------------------------|
 | `outlook_guardian.yml` | Push to `main` or `development`, pull request, manual | All host unit tests; the tests of the Signal K plugin; the application and the three test programs built for the ESP32-S3, with the image size checked against the 10 MB partition; ERC and DRC of the board with `hardware/outlook_guardian/tools/ci_check.py`, which fails on errors, unconnected items and schematic/board differences. The application image is kept as an artifact for 30 days. |
-| `outlook_guardian_release.yml` | Tag `outlook-guardian-v*`, manual | Builds the firmware and publishes a GitHub release with the complete image (written at 0x0), the application image (written at 0x10000), the board's manufacturing files and their checksums. A tag with a suffix, such as `-rc1`, makes a pre-release; a manual run only uploads the files as an artifact. |
+| `outlook_guardian_release.yml` | Tag `outlook-guardian-v*`, manual | Builds the firmware and publishes a GitHub release with the complete image (written at 0x0), the application image (written at 0x10000), the packaged Signal K plugin, the board's manufacturing files and their checksums. A tag with a suffix, such as `-rc1`, makes a pre-release; a manual run only uploads the files as an artifact. |
 | `docs.yml` | Push to `main`, pull request | Builds the documentation site. In this fork it deploys to GitHub Pages only once Pages is enabled with GitHub Actions as its source and the repository variable `DEPLOY_PAGES` is set to `true`. |
 
 To publish a release:
