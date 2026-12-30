@@ -69,6 +69,8 @@ After a change the device sends the sentence "Low oil pressure" as a test. The r
 | Rejected, the numbers differ: … | The latest answer was not good enough, so the original is spoken |
 | Failed: … | The server cannot be reached or reports an error, such as a model it does not have. Tried again after a minute. |
 
+The [web application of the Signal K plugin](signalk_plugin#received-and-spoken) shows for every notification what was received and what was spoken.
+
 ## What can go wrong
 
 **An alarm never depends on the model.** The LED and the display react at once, and the original text is spoken if the translation is late, fails or is rejected. A translation that comes late is spoken as soon as it arrives.

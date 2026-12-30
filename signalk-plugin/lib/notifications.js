@@ -32,13 +32,43 @@ const newDevice = () => ({
   list: null
 })
 
-const fromDevice = ({ source, key, state, status, message }) => ({
+/**
+ * What the device has said: null if nothing yet, undefined if its firmware is
+ * too old to tell
+ */
+const spokenFromDevice = (spoken) =>
+  spoken && typeof spoken === 'object'
+    ? {
+        text: String(spoken.text ?? ''),
+        language: String(spoken.language ?? ''),
+        translation: String(spoken.translation ?? ''),
+        ...(spoken.reason ? { reason: String(spoken.reason) } : {})
+      }
+    : spoken === null
+      ? null
+      : undefined
+
+const fromDevice = ({ source, key, state, status, message, spoken }) => ({
   source: String(source ?? ''),
   key: String(key ?? ''),
   state: String(state ?? ''),
   status: String(status ?? ''),
-  message: String(message ?? '')
+  message: String(message ?? ''),
+  spoken: spokenFromDevice(spoken)
 })
+
+/** Bring an entry up to date. Returns whether that has changed anything. */
+function refresh(entry, reported) {
+  // A device that has just reconnected has yet to speak the alarm again. What
+  // it said before still counts, unless the message is another one.
+  const spoken =
+    reported.spoken ||
+    (entry.message === reported.message && entry.spoken) ||
+    reported.spoken
+  const before = JSON.stringify(entry)
+  Object.assign(entry, reported, { spoken })
+  return JSON.stringify(entry) !== before
+}
 
 const isEntry = (entry) =>
   entry !== null &&
@@ -128,12 +158,23 @@ class NotificationLog {
       // Only needed for one that was raised and cleared between two lists.
       const { last } = device
       device.last = { id: '', ...reported, raisedAt: this.time(timestamp) }
+      const newest = newestOf(device, reported.key)
       if (
         reported.status === 'CLEARED' &&
         !(last && isSame(last, reported)) &&
-        !isSame(newestOf(device, reported.key), reported)
+        !isSame(newest, reported)
       ) {
         this.add(deviceId, reported, timestamp)
+      } else if (
+        reported.spoken &&
+        isSame(newest, reported) &&
+        newest.message === reported.message &&
+        // Raised again, and not in the list yet: not what was said before
+        (newest.status !== 'CLEARED' || reported.status === 'CLEARED') &&
+        refresh(newest, { ...reported, status: newest.status })
+      ) {
+        // It may clear before the next list, right after it was spoken.
+        this.onChange()
       }
       return
     }
@@ -143,8 +184,7 @@ class NotificationLog {
       reported.status !== 'CLEARED' &&
       (last?.status === 'CLEARED' || !device.entries.includes(last))
     if (same && !raisedAgain) {
-      if (last.status !== reported.status || last.message !== reported.message) {
-        Object.assign(last, reported)
+      if (refresh(last, reported)) {
         this.onChange()
       }
       return
@@ -218,11 +258,7 @@ class NotificationLog {
       const entry = newestOf(device, reported.key)
       if (!isSame(entry, reported) || entry.status === 'CLEARED') {
         this.add(deviceId, reported, timestamp)
-      } else if (
-        entry.status !== reported.status ||
-        entry.message !== reported.message
-      ) {
-        Object.assign(entry, reported)
+      } else if (refresh(entry, reported)) {
         this.onChange()
       }
     }

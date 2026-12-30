@@ -91,14 +91,34 @@ There is one card per device, updated every two seconds:
 
 - whether it is online, and when it was last heard of if it is not,
 - the current notifications, that is those still raised, the most severe first, with their state, as on the [display](usage#display),
+- for each of them the message as received and, below it, [what the device has said](#received-and-spoken),
 - the most severe alarm raised, how many are raised and how many are waiting for a reaction,
 - whether the audio output works, whether it is speaking and how many messages are waiting,
-- its voice settings, NMEA 2000 traffic, display, address, WiFi signal and running time,
+- its voice settings, whether the [translation](translation) is on, NMEA 2000 traffic, display, address, WiFi signal and running time,
 - the log of its previous notifications.
 
 What is shown for an offline device is its last known state.
 
 The form below the cards speaks a message on one device or on all those online. If the server has security enabled, log in to it first: seeing the devices takes read permission; speaking, acknowledging, muting and deleting take read/write or admin permission. The buttons are not shown to a user who may not use them.
+
+### Received and spoken
+
+With a [language model](translation) set up on the device, what is spoken is not what was received. Each notification, current or previous, therefore shows both:
+
+- **Received**: the message of the notification, unchanged.
+- **Spoken in** the language set on the device: the sentence given to the voice, translated and reworded by the language model.
+
+If the original was spoken instead, it says *Spoken with the voice for* that language, and the line below the sentence tells why:
+
+| Line | Meaning |
+|------|---------|
+| *the translation is off* | No language model is set up on the device |
+| *the translation was rejected* | The answer failed one of the [checks](translation#what-can-go-wrong), given in brackets |
+| *the language model could not be reached* | The device has no answer from the server, or an error. Its **Status** page has the details. |
+| *the translation was not ready in time* | The time limit was over. The translation follows once it is there. |
+| *too long to translate* | The message has more than 1000 bytes |
+
+It is the latest announcement that is shown, from the moment it starts: a translation that comes late replaces the original. *Not spoken yet* means that the alarm waits for its translation or its turn; one that was acknowledged, muted or cleared before that is *Not spoken*. Both texts are cut after about 200 bytes, although the device speaks all of it. Firmware that does not report what it speaks shows only what was received.
 
 ### Acknowledge and mute
 
@@ -208,9 +228,16 @@ The messages are kept in memory and forgotten when the server restarts.
   "state": "alarm",
   "status": "ACTIVE",
   "message": "House battery low",
+  "spoken": {
+    "text": "Batterie di servizio scariche.",
+    "language": "it-IT",
+    "translation": "translated"
+  },
   "raisedAt": "2026-12-30T10:43:18.998Z"
 }
 ```
+
+`spoken` is what the device has last said about the notification: `null` if nothing yet, and missing if its firmware does not tell. `translation` is `translated`, or, if `text` is the original, the reason: `off`, `rejected`, `failed`, `late` or `too long`. With `rejected`, `reason` tells what was wrong with the translation.
 
 `current` tells whether the notification is still raised. The `status` is `ACTIVE`, `SNOOZED`, `SILENCED`, `ACK`, `CLEARED` or `REPLACED`. After a request to acknowledge or mute, it follows within about a second, when the device has reported it. A request that no longer fits the notification, because it has cleared or changed meanwhile, is answered with status 409. Muting also fails with 409 if the firmware of the device is too old, with 502 if the device does not confirm, and with 503 if it is offline. `mutedUntil` tells when the sound of a notification muted through the API comes back.
 

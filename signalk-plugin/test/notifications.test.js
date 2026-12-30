@@ -198,6 +198,66 @@ test('an alarm too short for the list is logged once', () => {
   assert.deepEqual(it.shown(), [])
 })
 
+const SPOKEN = {
+  text: 'Acqua alta in sentina',
+  language: 'it-IT',
+  translation: 'translated'
+}
+const spokenOf = (it) => it.log.list('og1').map(({ spoken }) => spoken)
+
+test('an entry tells what was spoken', () => {
+  const it = setup()
+  const report = lister(it)
+  report([{ ...BILGE, spoken: null }])
+  assert.deepEqual(spokenOf(it), [null])
+  const { changes } = it
+  report([{ ...BILGE, spoken: SPOKEN }])
+  assert.deepEqual(spokenOf(it), [SPOKEN])
+  assert.equal(it.changes, changes + 1)
+  report([{ ...BILGE, spoken: SPOKEN }])
+  assert.equal(it.changes, changes + 1)
+  const rejected = {
+    text: BILGE.message, language: 'it-IT', translation: 'rejected', reason: 'the numbers differ'
+  }
+  report([{ ...BILGE, spoken: rejected }])
+  assert.deepEqual(spokenOf(it), [rejected])
+  report([], { latest: { ...BILGE, status: 'CLEARED', spoken: rejected } })
+  assert.deepEqual(spokenOf(it), [rejected])
+})
+
+test('older firmware does not tell what was spoken', () => {
+  const it = setup()
+  it.report(BILGE)
+  assert.deepEqual(spokenOf(it), [undefined])
+})
+
+test('what was spoken is kept for the same message only', () => {
+  const it = setup()
+  const report = lister(it)
+  const spoken = { ...SPOKEN, text: 'Profondità 3,2 metri' }
+  report([{ ...DEPTH, spoken }])
+  report([{ ...DEPTH, spoken: null }]) // The device has reconnected
+  assert.deepEqual(spokenOf(it), [spoken])
+  report([{ ...DEPTH, message: 'Depth 2.9 m', spoken: null }])
+  assert.deepEqual(spokenOf(it), [null])
+})
+
+test('what is spoken right before the alarm clears is not lost', () => {
+  const it = setup()
+  const report = lister(it)
+  report([{ ...BILGE, spoken: null }])
+  const latest = { ...BILGE, status: 'CLEARED', spoken: SPOKEN }
+  report([], { latest })
+  assert.deepEqual(it.shown(), ['Bilge water high: CLEARED'])
+  assert.deepEqual(spokenOf(it), [SPOKEN])
+  // Raised again: the old entry keeps what was said then
+  const again = { ...SPOKEN, text: 'Sentina piena' }
+  it.log.update('og1', { latest: { ...BILGE, spoken: again }, alarms: { listed: true } })
+  assert.deepEqual(spokenOf(it), [SPOKEN])
+  report([{ ...BILGE, spoken: again }])
+  assert.deepEqual(spokenOf(it), [again, SPOKEN])
+})
+
 test('a full log keeps what is raised', () => {
   const it = setup()
   const report = lister(it)

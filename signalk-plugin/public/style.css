@@ -65,7 +65,12 @@ h2 { font-size: 1.1rem; margin: 0; overflow-wrap: anywhere; }
 .notification.alarm, .notification.emergency { --severity: var(--alarm); }
 .notification.active { background: var(--severity); color: light-dark(#fff, #0d151b); }
 .notification .message { margin: 4px 0; font-size: 1.3rem; font-weight: 700; line-height: 1.25; }
-.notification.handled .message, .notification.handled small { color: var(--text); }
+.notification.handled .message, .notification.handled .spoken p, .notification.handled small { color: var(--text); }
+.label { font-weight: 600; }
+.spoken { margin-top: 8px; border-left: 3px solid currentColor; padding-left: 10px; }
+.spoken p { margin: 0; font-size: 1.1rem; font-weight: 600; line-height: 1.3; }
+.log .spoken { border-color: var(--line); }
+.log .spoken p { font-size: 1rem; font-weight: 400; }
 .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
 .active .actions button { background: light-dark(#fff, #0d151b); color: var(--severity); }
 .active .actions button:focus-visible { outline-color: currentColor; }
