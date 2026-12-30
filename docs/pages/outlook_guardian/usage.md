@@ -29,7 +29,7 @@ With the device on the network, this step adapts it to the vessel and its crew, 
 
 Changes apply to the next spoken message; no restart is needed. The welcome message is heard at the next start.
 
-The language selects the voice. It does not translate: a Signal K notification written in English is read with Italian pronunciation if the language is `it-IT`. Sentences the device composes itself, which are the startup announcement, the setup guide and the NMEA 2000 alerts, are in the chosen language.
+The language selects the voice. It does not translate: a Signal K notification written in English is read with Italian pronunciation if the language is `it-IT`. Sentences the device composes itself, which are the startup announcement, the setup guide and the NMEA 2000 alerts, are in the chosen language. To have the notifications translated too, set up a [language model](translation).
 
 ## 4.2 Choose what is announced
 

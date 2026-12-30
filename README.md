@@ -12,6 +12,7 @@ The Outlook Guardian is a talking alarm annunciator for boats: an ESP32-S3 devic
 * The Signal K notification paths and the NMEA 2000 alert types to announce, and the welcome message, are chosen in the web interface
 * A spoken guide leads through the setup step by step, from joining the WiFi network to approving the device on the Signal K server
 * Six languages (US and UK English, Italian, German, Spanish, French) with a choice of voice, speed and volume in the web interface
+* Optionally translates the alarms into the language of the voice, and rewords them for clarity, with [any local or remote language model](docs/pages/outlook_guardian/translation.md) that has an OpenAI-compatible API, such as Ollama
 * A [companion Signal K plugin](signalk-plugin/README.md) shows the status of all the devices on board in a web application, and offers an API with which other programs make them speak
 * Any number of devices can share a Signal K server
 * Speech is synthesized on the device with PicoTTS and played through a MAX98357A I2S amplifier; no internet connection is needed
@@ -101,6 +102,7 @@ A step-by-step guide, from a bare board to a speaking device, is in [`docs/pages
 Reference:
 
 * [System architecture](docs/pages/outlook_guardian/architecture.md) - layering, alarm life-cycle, source arbitration, speech scheduling, concurrency, resource budget and failure modes
+* [Translation](docs/pages/outlook_guardian/translation.md) - translating and rewording the alarms with a language model
 * [Alarm sources](docs/pages/outlook_guardian/alarm_sources.md) - how Signal K notifications and NMEA 2000 alerts are handled
 * [Signal K plugin](docs/pages/outlook_guardian/signalk_plugin.md) - web application, API for spoken messages and several devices on one server
 * [Development notes](docs/pages/outlook_guardian/development.md) - code structure, tests, languages and flash layout
@@ -108,7 +110,7 @@ Reference:
 The decision logic is unit tested on the host:
 
 ```sh
-pio test -e native -f native/test_outlook_guardian
+pio test -e native -f "native/test_outlook_guardian*"
 ```
 
 The Signal K plugin has its own tests:

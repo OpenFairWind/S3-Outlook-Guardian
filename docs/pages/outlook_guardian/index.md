@@ -13,7 +13,7 @@ has_children: true
 
 On board a vessel, alarms are raised by many independent systems — engine monitoring, bilge and fire detection, anchor watch, navigation instruments — and are typically announced by an undifferentiated buzzer or by a visual indication on a display that may be out of sight. A tone tells the watchkeeper *that* something is wrong but not *what*: the crew must walk to a display, read the alarm and only then decide how to respond. The **Outlook Guardian** narrows this gap. It is an ESP32-S3 device that subscribes to the vessel's alarm streams — Signal K notifications over WiFi and, as a fallback, NMEA 2000 alerts read directly from the CAN bus — and announces each alarm as a spoken sentence in the crew's language, ordered by severity and repeated until a person reacts.
 
-Speech is synthesised entirely on the device with the PicoTTS engine and rendered through a MAX98357A class-D amplifier, so the annunciator depends on neither an internet connection nor a cloud service. Two push buttons implement the acknowledge and snooze operations of an alarm-management system and, where the source supports it, propagate these operations back to the Signal K server so that every display on board stays consistent. An RGB LED and an optional OLED display provide redundant visual channels, which remain effective when the audio path has failed.
+Speech is synthesised entirely on the device with the PicoTTS engine and rendered through a MAX98357A class-D amplifier, so the annunciator depends on neither an internet connection nor a cloud service. Optionally, a language model on board or on the internet translates the alarms and rewords them for clarity. Two push buttons implement the acknowledge and snooze operations of an alarm-management system and, where the source supports it, propagate these operations back to the Signal K server so that every display on board stays consistent. An RGB LED and an optional OLED display provide redundant visual channels, which remain effective when the audio path has failed.
 
 The firmware is an application of the [SensESP](https://github.com/SignalK/SensESP) framework and is maintained in this repository as [`examples/outlook_guardian.cpp`](https://github.com/OpenFairWind/S3-Outlook-Guardian/blob/main/examples/outlook_guardian.cpp); a dedicated printed circuit board in the HALMET form factor is provided under [`hardware/outlook_guardian`](https://github.com/OpenFairWind/S3-Outlook-Guardian/tree/main/hardware/outlook_guardian).
 
@@ -26,7 +26,7 @@ The design is driven by five requirements, which recur as the rationale for the 
 | R1 | **Intelligibility.** An alarm must be understood without looking at a screen. | On-device text-to-speech of the alarm message; composed sentences for NMEA 2000 alerts in six languages. |
 | R2 | **Prioritisation.** The most dangerous condition must be heard first. | A severity-ordered speech scheduler with fair rotation among alarms of equal severity. |
 | R3 | **Persistence without fatigue.** An alarm must recur until acted upon, and stop once it has been. | Periodic repetition; acknowledge and timed snooze, both reported back to Signal K. |
-| R4 | **Autonomy.** The device must keep working when parts of the on-board network fail. | Automatic arbitration between Signal K and NMEA 2000; fallback WiFi access point; no external services. |
+| R4 | **Autonomy.** The device must keep working when parts of the on-board network fail. | Automatic arbitration between Signal K and NMEA 2000; fallback WiFi access point; no external services required. |
 | R5 | **Graceful degradation.** A fault in one output must not silence the others. | Independent audio, LED and display channels; an explicit, unmistakable audio-fault indication. |
 
 ## System overview
@@ -73,6 +73,7 @@ The documentation is organised in two parts. The **step-by-step guide** takes a 
 | Reference | Contents |
 |-----------|----------|
 | [System architecture](architecture) | Software architecture, alarm life-cycle, scheduling, concurrency, resource budget and failure modes |
+| [Translation](translation) | Translating and rewording the alarms with a local or remote language model |
 | [Alarm sources](alarm_sources) | The precise semantics of Signal K notifications and NMEA 2000 alerts |
 | [Signal K plugin](signalk_plugin) | The companion plugin: web application, API for spoken messages, several devices on one server |
 | [Development notes](development) | Source layout, build-time options, tests and how to extend the firmware |

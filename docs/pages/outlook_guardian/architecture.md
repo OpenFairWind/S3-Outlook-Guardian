@@ -21,15 +21,15 @@ The firmware follows a strict layering in which each layer depends only on the o
 flowchart TB
   subgraph L4["Application — examples/outlook_guardian.cpp"]
     direction LR
-    CFG["GuardianConfig<br/>SourcesConfig"]
+    CFG["GuardianConfig<br/>SourcesConfig<br/>TranslationConfig"]
     ALM["Alarm table<br/>and scheduler"]
     SKH["Signal K<br/>adapter"]
     NKH["NMEA 2000<br/>adapter"]
     PRES["LED / OLED<br/>presenters"]
     CMP["Companion<br/>status and messages"]
   end
-  subgraph L3["Pure logic — examples/outlook_guardian_logic.h, outlook_guardian_setup_guide.h"]
-    LOGIC["glob matching · severity maps · alert identity ·<br/>speech ordering · speech splitting · device id ·<br/>UTF-8→CP437 · word wrap · setup guide"]
+  subgraph L3["Pure logic — examples/outlook_guardian_logic.h, outlook_guardian_setup_guide.h, outlook_guardian_llm.h"]
+    LOGIC["glob matching · severity maps · alert identity ·<br/>speech ordering · speech splitting · device id ·<br/>UTF-8→CP437 · word wrap · setup guide ·<br/>translation request and checks"]
   end
   subgraph L2["Framework and drivers"]
     direction LR
@@ -62,7 +62,8 @@ Both input adapters translate their protocol into the same record, keyed by a so
 | `audible` | Whether the source wants the alarm to sound (Signal K `method` contains `sound`; NMEA 2000 state is not *Silenced*) |
 | `remote_acknowledged` | Acknowledged elsewhere on the network |
 | `acknowledged`, `snoozed`, `snoozed_at_ms` | Local operator actions |
-| `spoken`, `spoken_at_ms` | Speech history, used by the scheduler |
+| `spoken`, `spoken_at_ms`, `raised_at_ms` | Speech history, used by the scheduler |
+| `translated`, `translation` | What to speak instead of the message, once the language model has answered |
 | `method`, `method_before_snooze` | Signal K only: the indication method, kept so that a snooze can be undone |
 
 The table holds at most 32 alarms. When it is full, a new alarm displaces the least severe entry, provided that entry is strictly less severe; a flood of low-priority alerts therefore cannot lock an emergency out.
@@ -187,6 +188,12 @@ A long alarm is spoken in pieces of at most 160 bytes, like the [messages](#mess
 
 The order has two intended properties. Within a severity class it is a round-robin, so no alarm of that class is starved. Across classes it is a strict priority, so a persistent emergency *does* pre-empt lower classes indefinitely — the desired behaviour for an annunciator, where a lesser alarm must not interrupt the announcement of a greater one. All time comparisons use unsigned modular arithmetic on `millis()`, so the scheduler remains correct across the counter's wrap after 49.7 days of uptime, a realistic duration on a cruising vessel.
 
+### Translation
+
+With a [language model](translation) set up, `process_translations()` runs before the scheduler. It hands the most severe untranslated alarm to the translation task, one at a time, and keeps the last 32 results for alarms that come back. The scheduler holds an alarm that has never been spoken back until its translation is there, but for no longer than the configured time since it was raised; the time does not start again if the message changes meanwhile. After that, and whenever the server is known to be out of reach, the original is spoken. A translation that arrives later marks the alarm as not spoken, so that it is heard at once.
+
+`llm_accepts()` compares every answer with the notification before it is used. A rejected answer is remembered as "speak the original" and not asked for again. A failed request stops all requests, and all waiting, for a minute.
+
 ### Messages
 
 Messages sent by other programs (see [§7](#7-companion-plugin)) wait in a queue of their own, of eight entries. Each is split into pieces of at most 160 bytes, at the end of a sentence where possible. A piece is spoken only when the engine is idle after the alarm scheduler has run, so an alarm that is due waits for one piece at most, and the message continues after it. The limit also keeps a piece and its markup within the 256-byte input queue of PicoTTS, beyond which the event loop would block while it speaks.
@@ -228,25 +235,30 @@ The status and a message with its overhead do not fit the 1 KB WebSocket buffer 
 
 ## 8. Concurrency model
 
-The firmware uses two execution contexts and confines all shared mutable state to one of them.
+The firmware uses two execution contexts, and a third for the requests to the language model, and confines all shared mutable state to one of them.
 
 ```mermaid
 flowchart LR
   subgraph Core1["Core 1 — Arduino loop / SensESP event loop"]
     EV["onRepeat 1 ms: NMEA 2000 ParseMessages"]
-    EV2["onRepeat 100 ms: arbitration → N2K correlation →<br/>scheduler → messages → setup guide →<br/>Wi-Fi fallback → display → status"]
+    EV2["onRepeat 100 ms: arbitration → N2K correlation →<br/>translations → scheduler → messages → setup guide →<br/>Wi-Fi fallback → display → status"]
     EV3["onRepeat 50 ms: PicoTTS queue"]
     EV4["WebSocket deltas · button interrupts (debounced)"]
   end
   subgraph Core0["Core 0 — PicoTTS task (priority 2)"]
     SYN["text analysis → signal generation → gain → I2S write"]
   end
+  subgraph Any["Any core — translation task (priority 1)"]
+    LLM["HTTP request to the language model"]
+  end
+  EV2 -- "job queue" --> LLM
+  LLM -- "result queue" --> EV2
   EV3 -- "picotts_add(text)" --> SYN
   SYN -- "volatile flags:<br/>speaking, got_samples, failed" --> EV3
   SYN -- "DMA" --> I2S[(I2S FIFO)]
 ```
 
-The alarm table, the correlation table, the message queue and the display are touched exclusively from the event loop, so they need no locking. The speech settings are also changed by the web server, in its own task, and are guarded by a mutex. The synthesis task communicates with the event loop only through the engine's own input queue and a handful of single-word `volatile` flags, each written by one side and read by the other. Synthesis, which is CPU-intensive and blocks on the I2S DMA, therefore never delays the reception of alarms or the response to a button.
+The alarm table, the correlation table, the message queue and the display are touched exclusively from the event loop, so they need no locking. The speech and translation settings are also changed by the web server, in its own task, and are guarded by a mutex. A translation job belongs to one side at a time and is passed through two queues. The synthesis task communicates with the event loop only through the engine's own input queue and a handful of single-word `volatile` flags, each written by one side and read by the other. Synthesis, which is CPU-intensive and blocks on the I2S DMA, therefore never delays the reception of alarms or the response to a button.
 
 ## 9. Resource budget
 
@@ -274,6 +286,7 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 |-------|-----------------|-----|
 | Host unit tests | Signal K state mapping, glob matching (including back-tracking), NMEA 2000 severity, state and identity, UTF-8 → CP437 conversion, word wrapping, speech ordering and repetition across the `millis()` wrap, splitting of messages, device id | `pio test -e native -f native/test_outlook_guardian` |
 | Host unit tests | Setup guide: the order of the steps, wrong password and missing network or server, repetition, sentences in every language | `pio test -e native -f native/test_outlook_guardian_setup_guide` |
+| Host unit tests | Translation: server address, request, parsing of the answer, and the checks on it, including mistakes a model has really made | `pio test -e native -f native/test_outlook_guardian_llm` |
 | Plugin tests | Validation, addressing, delivery and progress of messages, device time-out, access levels | `npm test` in `signalk-plugin` |
 | On-target framework tests | The SensESP tests in `test/system`, run on the board | `pio test -e pioarduino_esp32s3_test` |
 | Build | The application links against SensESP and all libraries for the ESP32-S3 | `pio run -e pioarduino_esp32s3` |
@@ -290,8 +303,10 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 | Engine produces no audio for an utterance | 10 s watchdog in the queue | Sentence skipped | Engine restarted, scheduler moves on; the alarm is repeated later |
 | Amplifier or speaker disconnected | Not detectable (the amplifier has no feedback path) | Silence | Redundant LED and display channels |
 | Signal K server unreachable | WebSocket state | Signal K alarms lost | Automatic fallback to NMEA 2000 ([§3](#3-arbitration-between-sources)) |
+| Language model slow, unreachable or wrong | Time limit, HTTP status, checks on the answer | Alarm not translated | The original is spoken; tried again after a minute |
 | Configured Wi-Fi unavailable or wrong password | No station connection for 60 s | Web interface unreachable | Fallback access point, closed again 60 s after the station link returns and no client is attached |
 | Display absent or unplugged | I2C probe | No display | Firmware unaffected; display re-detected within 10 s |
+| More than 200 notifications at once when the server connects | Receive queue full | The oldest are lost | Logged; announced when the server sends them again |
 | Message queue full, or message not valid | Checks on reception | Message not spoken | Reported to the sender as `rejected`, with the reason |
 | Alarm or correlation table full | Size check | New entry would be lost | Least severe alarm / orphaned text evicted; otherwise logged |
 
@@ -300,5 +315,5 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 - **No acknowledgement on NMEA 2000.** The device is listen-only; transmitting PGN 126984 *Alert Response* would let the buttons act on bus-level equipment, at the price of claiming an address and certifying behaviour on the bus.
 - **A snooze does not survive a restart.** If the device restarts while a Signal K alarm is snoozed, the notification stays silenced on the server until its source changes it.
 - **No delivery confirmation for audio.** A passive amplifier cannot report a broken speaker. A current-sense resistor or a microphone loop-back would close this gap on a future board revision.
-- **Pronunciation, not translation.** The device speaks Signal K messages with the pronunciation of the configured language; it does not translate them.
+- **Translations can be wrong.** The checks on the answers of the [language model](translation) cover numbers, sides and safety terms, not the meaning of the whole sentence. A message whose value changes faster than the model answers is spoken in the original.
 - **No standardised alert management.** The behaviour is inspired by, but not certified against, bridge alert management practice (IEC 62923). It is an aid to the watchkeeper, not a substitute for type-approved alarm systems.
