@@ -292,6 +292,7 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 | Signal K server unreachable | WebSocket state | Signal K alarms lost | Automatic fallback to NMEA 2000 ([§3](#3-arbitration-between-sources)) |
 | Configured Wi-Fi unavailable or wrong password | No station connection for 60 s | Web interface unreachable | Fallback access point, closed again 60 s after the station link returns and no client is attached |
 | Display absent or unplugged | I2C probe | No display | Firmware unaffected; display re-detected within 10 s |
+| More than 200 notifications at once when the server connects | Receive queue full | The oldest are lost | Logged; announced when the server sends them again |
 | Message queue full, or message not valid | Checks on reception | Message not spoken | Reported to the sender as `rejected`, with the reason |
 | Alarm or correlation table full | Size check | New entry would be lost | Least severe alarm / orphaned text evicted; otherwise logged |
 

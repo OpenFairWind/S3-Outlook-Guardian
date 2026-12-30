@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include <ArduinoJson.h>
+#include <esp_heap_caps.h>
 #include <esp_websocket_client.h>
 #include <atomic>
 #include <functional>
@@ -14,6 +15,7 @@
 
 #include "sensesp/signalk/signalk_delta_queue.h"
 #include "sensesp/signalk/signalk_ws_connect_due.h"
+#include "sensesp/signalk/signalk_ws_reassembler.h"
 #include "sensesp/system/observablevalue.h"
 #include "sensesp/system/task_queue_producer.h"
 #include "sensesp/system/valueproducer.h"
@@ -21,7 +23,9 @@
 #include "sensesp_base_app.h"
 
 // Maximum number of received value/put deltas buffered for processing on the
-// main task. Oldest entries are dropped when the buffer is full.
+// main task. Oldest entries are dropped when the buffer is full. Subscribing to
+// a wildcard path makes the server send all the matching values at once, within
+// milliseconds: override per board via build_flags to hold them all.
 #ifndef SENSESP_MAX_RECEIVED_VALUE_UPDATES
 #define SENSESP_MAX_RECEIVED_VALUE_UPDATES 20
 #endif
@@ -71,6 +75,29 @@ static constexpr int kHttpUnauthorized = 401;
  * an anchor is pinned, the status is as spoofable as plaintext.
  */
 bool should_clear_token_on_status(int handshake_status);
+
+/**
+ * @brief Allocates the queue of received updates in PSRAM, if there is any.
+ *
+ * A burst of them would otherwise take the internal memory that WiFi and TLS
+ * depend on.
+ */
+class ReceivedUpdateAllocator : public ArduinoJson::Allocator {
+ public:
+  static ReceivedUpdateAllocator* instance() {
+    static ReceivedUpdateAllocator allocator;
+    return &allocator;
+  }
+  void* allocate(size_t size) override {
+    return heap_caps_malloc_prefer(size, 2, MALLOC_CAP_SPIRAM,
+                                   MALLOC_CAP_DEFAULT);
+  }
+  void deallocate(void* pointer) override { heap_caps_free(pointer); }
+  void* reallocate(void* pointer, size_t size) override {
+    return heap_caps_realloc_prefer(pointer, size, 2, MALLOC_CAP_SPIRAM,
+                                    MALLOC_CAP_DEFAULT);
+  }
+};
 
 enum class SKWSConnectionState {
   kSKWSDisconnected,
@@ -139,6 +166,8 @@ class SKWSClient : public FileSystemSaveable,
   // applicable); a 401 means the auth token was rejected.
   void on_error(int handshake_status);
   void on_connected();
+  void on_receive_data(const char* data, size_t length, size_t offset,
+                       size_t frame_length);
   void on_receive_delta(uint8_t* payload, size_t length);
   void on_receive_updates(JsonDocument& message);
   void on_receive_put(JsonDocument& message);
@@ -451,13 +480,18 @@ class SKWSClient : public FileSystemSaveable,
   /// alongside the document rather than stamped into it.
   struct ReceivedUpdate {
     bool is_meta = false;
-    JsonDocument doc;
+    JsonDocument doc{ReceivedUpdateAllocator::instance()};
   };
 
   StaticSemaphore_t received_updates_semaphore_buffer_;
   SemaphoreHandle_t received_updates_semaphore_ =
       xSemaphoreCreateRecursiveMutexStatic(&received_updates_semaphore_buffer_);
   std::list<ReceivedUpdate> received_updates_{};
+
+  /// The largest message accepted from the server
+  static constexpr size_t kMaxWsMessageSize = 4096;
+  /// Used in the websocket task only
+  WSFrameReassembler reassembler_{kMaxWsMessageSize};
 
   /////////////////////////////////////////////////////////
   // methods for all tasks

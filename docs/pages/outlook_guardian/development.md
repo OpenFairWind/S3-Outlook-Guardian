@@ -101,6 +101,8 @@ Changing the partition table moves the configuration filesystem, so the device's
 - `SensESPAppBuilder::set_system_status_led()` and `SensESPApp::set_system_status_led()` accept any `BaseSystemStatusLed` instead of only the monochrome `SystemStatusLed`. This is what lets the application install its own RGB LED handler.
 - `PicoTTS::say()` takes an optional volume for a single utterance.
 - `SENSESP_SK_WS_BUFFER_SIZE` is raised to 4096 bytes in the `[esp32s3]` section, for the [status and the messages](architecture#7-companion-plugin).
+- `SENSESP_MAX_RECEIVED_VALUE_UPDATES` is raised from 20 to 200 in the same section. After a subscription the server sends every notification within a few milliseconds, faster than the event loop takes them, and those that do not fit the queue are lost.
+- `SKWSClient` puts a WebSocket message that arrives in several pieces back together (`signalk_ws_reassembler.h`). It used to be lost.
 - `lib/picotts` adds run-time voice selection to the upstream engine without modifying its sources: `picotts_set_language()` selects the voice for the next `picotts_init()`, and `picotts_has_language()` tells whether a voice is built in without changing the selection. The application uses the latter to offer only the built-in languages in the web interface. It also lets the engine speak texts longer than its input buffer, on which upstream freezes.
 
 ## Tests

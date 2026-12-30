@@ -350,7 +350,8 @@ static void websocket_event_handler(void* handler_args,
       // Only process text frames (opcode 0x1) and continuation frames (0x0).
       // Control frames (ping/pong/close: 0x8-0xA) have no JSON payload.
       if (data->op_code <= 0x2) {
-        ws_client->on_receive_delta((uint8_t*)data->data_ptr, data->data_len);
+        ws_client->on_receive_data(data->data_ptr, data->data_len,
+                                   data->payload_offset, data->payload_len);
       }
       break;
     case WEBSOCKET_EVENT_ERROR:
@@ -534,7 +535,24 @@ void SKWSClient::subscribe_listeners() {
 }
 
 /**
- * @brief Called when the websocket receives a delta.
+ * @brief Called when the websocket receives a frame, or a piece of one.
+ *
+ * Called in the websocket task context.
+ */
+void SKWSClient::on_receive_data(const char* data, size_t length,
+                                 size_t offset, size_t frame_length) {
+  if (offset == 0 && frame_length > kMaxWsMessageSize) {
+    ESP_LOGW(__FILENAME__, "WebSocket message too large (%u bytes), dropping",
+             (unsigned)frame_length);
+  }
+  if (reassembler_.add(data, length, offset, frame_length)) {
+    const std::string& frame = reassembler_.frame();
+    on_receive_delta((uint8_t*)frame.data(), frame.size());
+  }
+}
+
+/**
+ * @brief Called when the websocket has received a whole delta.
  *
  * Called in the websocket task context.
  *
@@ -542,7 +560,6 @@ void SKWSClient::subscribe_listeners() {
  */
 void SKWSClient::on_receive_delta(uint8_t* payload, size_t length) {
   // Need to work on null-terminated strings
-  constexpr size_t kMaxWsMessageSize = 4096;
   if (length > kMaxWsMessageSize) {
     ESP_LOGW(__FILENAME__, "WebSocket message too large (%u bytes), dropping",
              (unsigned)length);
@@ -616,6 +633,8 @@ void SKWSClient::on_receive_updates(JsonDocument& message) {
       ReceivedUpdate ru;
       ru.is_meta = false;
       ru.doc.set(values[vi]);
+      // A document takes 1 KB, however little is in it: too much for a burst.
+      ru.doc.shrinkToFit();
       enqueue_received_update(std::move(ru));
     }
 
@@ -633,6 +652,7 @@ void SKWSClient::on_receive_updates(JsonDocument& message) {
         ReceivedUpdate ru;
         ru.is_meta = true;
         ru.doc.set(entry);  // {path, value: {...meta...}}
+        ru.doc.shrinkToFit();
         enqueue_received_update(std::move(ru));
       }
     }
