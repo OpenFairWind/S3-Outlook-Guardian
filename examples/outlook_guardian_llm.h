@@ -550,6 +550,23 @@ inline bool llm_holds_back(bool available, bool translated, bool spoken,
          now_ms - raised_at_ms < max_wait_ms;
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// Report
+
+// What the language model had to do with a text that is about to be spoken, as
+// published for the web application. Anything but "translated" means that it
+// is the original. `done` tells whether the model is done with the
+// notification, `accepted` whether its answer could be spoken, and `failed`
+// whether the server cannot be reached or reports errors.
+inline const char* llm_outcome(bool configured, bool too_long, bool done,
+                               bool accepted, bool failed) {
+  return !configured ? "off"
+         : done      ? (accepted ? "translated" : "rejected")
+         : too_long  ? "too long"
+         : failed    ? "failed"
+                     : "late";
+}
+
 }  // namespace outlook_guardian
 
 #endif  // OUTLOOK_GUARDIAN_LLM_H_

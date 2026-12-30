@@ -13,7 +13,7 @@ The Outlook Guardian is a talking alarm annunciator for boats: an ESP32-S3 devic
 * A spoken guide leads through the setup step by step, from joining the WiFi network to approving the device on the Signal K server
 * Six languages (US and UK English, Italian, German, Spanish, French) with a choice of voice, speed and volume in the web interface
 * Optionally translates the alarms into the language of the voice, and rewords them for clarity, with [any local or remote language model](docs/pages/outlook_guardian/translation.md) that has an OpenAI-compatible API, such as Ollama
-* A [companion Signal K plugin](signalk-plugin/README.md) shows the status and the notifications of all the devices on board in a web application, where they can be acknowledged and muted, and offers an API with which other programs make them speak
+* A [companion Signal K plugin](signalk-plugin/README.md) shows the status and the notifications of all the devices on board, as received and as spoken after the translation, in a web application, where they can be acknowledged and muted, and offers an API with which other programs make them speak
 * Any number of devices can share a Signal K server
 * Speech is synthesized on the device with PicoTTS and played through a MAX98357A I2S amplifier; no internet connection is needed
 

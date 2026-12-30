@@ -22,6 +22,21 @@ const STATUSES = {
   CLEARED: 'Cleared',
   REPLACED: 'Changed since'
 }
+
+// What the language model had to do with what was spoken
+const TRANSLATED = 'Translated and reworded by the language model'
+const ORIGINALS = {
+  off: 'As received: the translation is off',
+  rejected: 'As received: the translation was rejected',
+  failed: 'As received: the language model could not be reached',
+  late: 'As received: the translation was not ready in time',
+  'too long': 'As received: too long to translate'
+}
+const TRANSLATIONS = {
+  off: 'Off',
+  on: 'On',
+  failed: 'Failing, see the status page of the device'
+}
 const LOGIN_CHECK_MS = 30000
 
 const $ = (id) => document.getElementById(id)
@@ -139,8 +154,53 @@ function statusText(status, mutedUntil) {
   return `Muted until ${sameDay ? until.toLocaleTimeString() : until.toLocaleString()}`
 }
 
+const languageNames = new Intl.DisplayNames(['en'], { type: 'language' })
+function languageName(code) {
+  try {
+    return languageNames.of(code)
+  } catch {
+    return code || 'an unknown language' // Not a language tag
+  }
+}
+
+// What the device has said about a notification, and how it came to that.
+// Older firmware does not tell: `spoken` is then undefined.
+function spokenText(spoken, status) {
+  if (spoken === undefined) {
+    return []
+  }
+  if (spoken === null) {
+    return [
+      element(
+        'div',
+        'spoken',
+        element('small', '', status === 'ACTIVE' ? 'Not spoken yet' : 'Not spoken')
+      )
+    ]
+  }
+  const { text, language, translation, reason } = spoken
+  const quote = element('p', '', text)
+  quote.lang = language
+  const translated = translation === 'translated'
+  const how = translated ? TRANSLATED : known(ORIGINALS, translation, 'As received')
+  const voice = languageName(language)
+  return [
+    element(
+      'div',
+      'spoken',
+      element(
+        'small',
+        'label',
+        translated ? `Spoken in ${voice}` : `Spoken with the voice for ${voice}`
+      ),
+      quote,
+      element('small', '', reason ? `${how} (${reason})` : how)
+    )
+  ]
+}
+
 function currentNotification({
-  id, source, key, state, status, message, raisedAt, mutedUntil
+  id, source, key, state, status, message, spoken, raisedAt, mutedUntil
 }) {
   const severity = Object.hasOwn(ALARM_STATES, state) ? state : 'alert'
   const node = element(
@@ -152,8 +212,10 @@ function currentNotification({
       element('strong', '', ALARM_STATES[severity]),
       element('span', '', statusText(status, mutedUntil))
     ),
+    element('small', 'label', 'Received'),
     element('p', 'message', message || key),
-    element('small', '', time(raisedAt), ` · ${key}`)
+    element('small', '', time(raisedAt), ` · ${key}`),
+    ...spokenText(spoken, status)
   )
   if (canWrite && source === 'signalk') {
     const ack = button('ACK', '', () => act(id, 'acknowledge'))
@@ -189,7 +251,7 @@ function renderCurrent({ current, raised, listed }) {
   return nodes
 }
 
-function logEntry({ id, key, state, status, message, raisedAt }) {
+function logEntry({ id, key, state, status, message, spoken, raisedAt }) {
   const severity = Object.hasOwn(ALARM_STATES, state) ? state : 'alert'
   const node = element(
     'li',
@@ -199,7 +261,8 @@ function logEntry({ id, key, state, status, message, raisedAt }) {
       '',
       element('strong', severity, ALARM_STATES[severity]),
       ` ${message || key}`,
-      element('small', '', time(raisedAt), ` · ${known(STATUSES, status, status)} · ${key}`)
+      element('small', '', time(raisedAt), ` · ${known(STATUSES, status, status)} · ${key}`),
+      ...spokenText(spoken, status)
     )
   )
   if (canWrite) {
@@ -268,6 +331,9 @@ function renderFacts(device) {
       ],
       ['Messages waiting', String(device.queued ?? '–')],
       ['Voice', `${speech.language}, ${speech.voice}, speed ${speech.speed} %, volume ${speech.volume} %`],
+      ...(device.translation
+        ? [['Translation', known(TRANSLATIONS, device.translation, '–')]]
+        : []),
       ['NMEA 2000', device.n2k ? 'Receiving' : 'No traffic'],
       ['Display', device.display ? 'Connected' : 'None'],
       ['Address', address(device.ip)],

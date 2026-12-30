@@ -225,7 +225,8 @@
             "enum": ["ACTIVE", "ACK", "SNOOZED", "SILENCED", "CLEARED", "REPLACED"],
             "description": "REPLACED: the notification has since been raised anew with another state or message"
           },
-          "message": { "type": "string" },
+          "message": { "type": "string", "description": "As received, cut after about 200 bytes" },
+          "spoken": { "$ref": "#/components/schemas/Spoken" },
           "raisedAt": { "type": "string", "format": "date-time" },
           "mutedUntil": {
             "type": "string",
@@ -259,6 +260,11 @@
               "volume": { "type": "number" }
             }
           },
+          "translation": {
+            "type": "string",
+            "enum": ["off", "on", "failed"],
+            "description": "The translation with a language model. Missing if the firmware does not tell."
+          },
           "languages": { "type": "array", "items": { "type": "string" } },
           "voices": { "type": "array", "items": { "type": "string" } },
           "alarms": {
@@ -278,9 +284,25 @@
               "key": { "type": "string" },
               "state": { "type": "string" },
               "status": { "type": "string", "enum": ["ACTIVE", "ACK", "SNOOZED", "SILENCED", "CLEARED"] },
-              "message": { "type": "string" }
+              "message": { "type": "string" },
+              "spoken": { "$ref": "#/components/schemas/Spoken" }
             }
           }
+        }
+      },
+      "Spoken": {
+        "type": "object",
+        "nullable": true,
+        "description": "What the device has last said about it: null if nothing yet, missing if its firmware does not tell",
+        "properties": {
+          "text": { "type": "string", "description": "Cut after about 200 bytes" },
+          "language": { "type": "string", "description": "The language of the voice", "example": "it-IT" },
+          "translation": {
+            "type": "string",
+            "enum": ["translated", "off", "rejected", "failed", "late", "too long"],
+            "description": "translated: `text` comes from the language model. Otherwise it is the message as received, and this is why."
+          },
+          "reason": { "type": "string", "description": "Why the translation was rejected", "example": "the numbers differ" }
         }
       }
     }

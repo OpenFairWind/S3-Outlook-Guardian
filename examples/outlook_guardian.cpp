@@ -728,6 +728,15 @@ void translation_task(void*) {
   }
 }
 
+// What the language model has made of a notification
+struct KnownTranslation {
+  String message;
+  // What to speak: the original if the answer was not acceptable
+  String sentence;
+  // Why it was not; empty if it was
+  String rejection;
+};
+
 // The state of the translation, in the event loop
 struct Translation {
   bool started = false;     // The task is running
@@ -741,9 +750,8 @@ struct Translation {
   String language;
   TranslationConfig::Settings settings;
   std::string url;
-  // What to speak for the latest notifications: the original for one whose
-  // translation was not acceptable
-  std::deque<std::pair<String, String>> known;
+  // Of the latest notifications
+  std::deque<KnownTranslation> known;
 };
 Translation translation;
 StatusPageItem<String>* translation_status = nullptr;
@@ -755,17 +763,18 @@ bool translation_available() {
            millis() - translation.failed_at_ms < kTranslationRetryMs);
 }
 
-void remember_translation(const String& message, const String& sentence) {
+void remember_translation(const String& message, const String& sentence,
+                          const String& rejection = "") {
   if (translation.known.size() >= kMaxTranslations) {
     translation.known.pop_front();
   }
-  translation.known.emplace_back(message, sentence);
+  translation.known.push_back({message, sentence, rejection});
 }
 
-const String* known_translation(const String& message) {
-  for (const auto& [known, sentence] : translation.known) {
-    if (known == message) {
-      return &sentence;
+const KnownTranslation* known_translation(const String& message) {
+  for (const KnownTranslation& known : translation.known) {
+    if (known.message == message) {
+      return &known;
     }
   }
   return nullptr;
@@ -824,7 +833,7 @@ void finish_translation(const TranslationJob& job) {
   } else {
     ESP_LOGW(__FILENAME__, "Translation rejected, %s: %s", reason.c_str(),
              job.sentence.c_str());
-    remember_translation(notification, notification);
+    remember_translation(notification, notification, reason.c_str());
     translation_status->set(String("Rejected, ") + reason.c_str() + ": " +
                             job.sentence.c_str());
   }
@@ -887,6 +896,16 @@ void setup_translation() {
 
 constexpr size_t kMaxAlarms = 32;
 
+// What the device has said about an alarm, for the web application
+struct SpokenText {
+  String text;  // Empty if it has not spoken yet
+  String language;
+  // See llm_outcome()
+  const char* translation = "off";
+  // Why the answer of the language model was rejected
+  String reason;
+};
+
 struct Alarm {
   bool from_signalk = false;
   Severity severity = Severity::kNone;
@@ -914,6 +933,10 @@ struct Alarm {
   // instead of it
   bool translated = false;
   String translation;
+  // Why the message is spoken although there is an answer, if it is
+  String rejection;
+  // The latest announcement of the current message
+  SpokenText announced;
 
   const String& speech() const { return translated ? translation : message; }
   bool is_acknowledged() const { return acknowledged || remote_acknowledged; }
@@ -930,6 +953,7 @@ struct LatestNotification {
   bool from_signalk = false;
   Severity severity = Severity::kNone;
   String message;
+  SpokenText announced;
 };
 LatestNotification latest_notification;
 
@@ -1010,7 +1034,8 @@ void raise_alarm(const String& key, bool from_signalk, Severity severity,
     alarm.spoken = false;
     alarm.acknowledged = false;
     alarm.snoozed = false;
-    latest_notification = {true, key, from_signalk, severity, message};
+    alarm.announced = {};
+    latest_notification = {true, key, from_signalk, severity, message, {}};
   }
   alarm.from_signalk = from_signalk;
   alarm.severity = severity;
@@ -1120,9 +1145,10 @@ void process_translations() {
         alarm.message.length() > kMaxTranslatedBytes) {
       continue;
     }
-    const String* known = known_translation(alarm.message);
+    const KnownTranslation* known = known_translation(alarm.message);
     if (known != nullptr) {
-      alarm.translation = *known;
+      alarm.translation = known->sentence;
+      alarm.rejection = known->rejection;
       alarm.translated = true;
       if (alarm.translation != alarm.message) {
         // Too late for the first time: do not wait for the repetition.
@@ -1174,6 +1200,19 @@ bool continue_alarm(const Alarm* next, uint32_t now) {
   return true;
 }
 
+// Keep what is about to be spoken of an alarm, to show it.
+void record_announcement(const String& key, Alarm& alarm) {
+  const char* outcome = outlook_guardian::llm_outcome(
+      translation.configured, alarm.message.length() > kMaxTranslatedBytes,
+      alarm.translated, alarm.rejection.length() == 0,
+      translation.failed || !translation_available());
+  alarm.announced = {alarm.speech(), config->language(), outcome,
+                     alarm.translated ? alarm.rejection : String()};
+  if (latest_notification.key == key) {
+    latest_notification.announced = alarm.announced;
+  }
+}
+
 // Wake up the snoozed alarms, speak the next alarm that is due and update
 // the LED.
 void process_alarms() {
@@ -1223,6 +1262,7 @@ void process_alarms() {
     next->spoken_at_ms = now;
     spoken_alarm_key = *next_key;
     spoken_alarm_pieces = speech_pieces(next->speech());
+    record_announcement(*next_key, *next);
     continue_alarm(nullptr, now);
   }
 }
@@ -2039,17 +2079,34 @@ class MuteListener : public SKPutListener {
   }
 };
 
+// Shorten a text for the status, between two characters rather than in the
+// middle of one.
+std::string shorten(const String& text) {
+  const auto pieces =
+      outlook_guardian::split_speech(text.c_str(), kMaxStatusMessageLength);
+  return pieces.empty() ? std::string() : pieces.front();
+}
+
 void fill_notification(JsonObject json, bool from_signalk, const String& key,
                        Severity severity, const char* status,
-                       const String& message) {
+                       const String& message, const SpokenText& announced) {
   json["source"] = from_signalk ? "signalk" : "n2k";
   json["key"] = key;
   json["state"] = severity_state(severity);
   json["status"] = status;
-  // Cut between two characters, not in the middle of one.
-  const auto pieces = outlook_guardian::split_speech(message.c_str(),
-                                                     kMaxStatusMessageLength);
-  json["message"] = pieces.empty() ? std::string() : pieces.front();
+  json["message"] = shorten(message);
+  // null tells the plugin that nothing has been spoken yet. Older firmware
+  // leaves it out.
+  json["spoken"] = nullptr;
+  if (announced.text.length() > 0) {
+    JsonObject spoken = json["spoken"].to<JsonObject>();
+    spoken["text"] = shorten(announced.text);
+    spoken["language"] = announced.language;
+    spoken["translation"] = announced.translation;
+    if (announced.reason.length() > 0) {
+      spoken["reason"] = announced.reason;
+    }
+  }
 }
 
 void fill_status(JsonDocument& status) {
@@ -2066,6 +2123,11 @@ void fill_status(JsonDocument& status) {
   speech["voice"] = config->voice();
   speech["speed"] = config->speed();
   speech["volume"] = config->volume_percent();
+  // The error itself stays on the status page of the device: some servers
+  // repeat a part of the API key in it.
+  status["translation"] = !translation.configured ? "off"
+                          : translation.failed    ? "failed"
+                                                  : "on";
   JsonArray languages = status["languages"].to<JsonArray>();
   for (const String& language : config->languages()) {
     languages.add(language);
@@ -2092,7 +2154,8 @@ void fill_status(JsonDocument& status) {
                       latest_notification.from_signalk,
                       latest_notification.key, latest_notification.severity,
                       latest_notification_state(),
-                      latest_notification.message);
+                      latest_notification.message,
+                      latest_notification.announced);
   }
 }
 
@@ -2169,7 +2232,8 @@ void publish_alarms() {
     for (const auto& [key, alarm] : alarms) {
       JsonDocument item;
       fill_notification(item.to<JsonObject>(), alarm.from_signalk, key,
-                        alarm.severity, alarm_status(alarm), alarm.message);
+                        alarm.severity, alarm_status(alarm), alarm.message,
+                        alarm.announced);
       items.emplace_back();
       serializeJson(item, items.back());
     }

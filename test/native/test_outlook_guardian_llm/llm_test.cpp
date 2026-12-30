@@ -213,6 +213,24 @@ void test_holds_back(void) {
   TEST_ASSERT_TRUE(llm_holds_back(true, false, false, 0xffffff00u, 5000, 100));
 }
 
+void test_outcome(void) {
+  TEST_ASSERT_EQUAL_STRING("off",
+                           llm_outcome(false, false, false, false, false));
+  TEST_ASSERT_EQUAL_STRING("translated",
+                           llm_outcome(true, false, true, true, false));
+  // The answer is there, whatever has become of the server since
+  TEST_ASSERT_EQUAL_STRING("translated",
+                           llm_outcome(true, false, true, true, true));
+  TEST_ASSERT_EQUAL_STRING("rejected",
+                           llm_outcome(true, false, true, false, false));
+  TEST_ASSERT_EQUAL_STRING("too long",
+                           llm_outcome(true, true, false, false, false));
+  TEST_ASSERT_EQUAL_STRING("failed",
+                           llm_outcome(true, false, false, false, true));
+  TEST_ASSERT_EQUAL_STRING("late",
+                           llm_outcome(true, false, false, false, false));
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_chat_url);
@@ -228,5 +246,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_accepts_good_answers);
   RUN_TEST(test_rejects_ramblings);
   RUN_TEST(test_holds_back);
+  RUN_TEST(test_outcome);
   return UNITY_END();
 }
