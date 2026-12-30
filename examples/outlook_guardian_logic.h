@@ -41,6 +41,14 @@ inline Severity signalk_state_severity(const std::string& state) {
   return Severity::kNone;
 }
 
+// Whether to speak a notification that asks for no sound, if the user wants to
+// hear those as well. Not one that has been silenced: `silenced` if the server
+// says so, `had_sound` if it asked for sound before, and so somebody has taken
+// that away, on this device or on another one.
+inline bool speaks_without_sound(bool enabled, bool silenced, bool had_sound) {
+  return enabled && !silenced && !had_sound;
+}
+
 // What to do about a mute that has taken the sound from a notification on the
 // server, and so has to give it back.
 enum class SavedMuteAction { kWait, kRestore, kForget };

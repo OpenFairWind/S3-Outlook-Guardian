@@ -318,6 +318,26 @@ test('MUTE asks the device, which sets the time', async () => {
   assert.equal(it.log.list()[0].mutedUntil, undefined)
 })
 
+test('one sent without sound is told from one that was muted', () => {
+  const { report, log, server } = setup()
+  const visualOnly = () => log.list('og1')[0].visualOnly
+  server[BILGE.key] = { state: 'alarm', method: ['visual'], status: { silenced: false } }
+  report({ ...BILGE, status: 'SILENCED' })
+  assert.equal(visualOnly(), true)
+  server[BILGE.key].status.silenced = true
+  assert.equal(visualOnly(), undefined)
+  server[BILGE.key].status.silenced = false
+  // Muted on another device
+  log.muteReported('og2', { path: null, seconds: 0 })
+  log.setAlarms('og2', [{ ...BILGE, status: 'SNOOZED' }])
+  log.muteReported('og2', { path: BILGE.key, seconds: 60 })
+  assert.equal(visualOnly(), undefined)
+  // Muted on this one
+  log.setAlarms('og2', [])
+  log.muteReported('og1', { path: BILGE.key, seconds: 60 })
+  assert.equal(visualOnly(), undefined)
+})
+
 test('a replayed report counts from when it was made', () => {
   const { log, report } = setup()
   report({ ...BILGE, status: 'SNOOZED' })

@@ -25,6 +25,7 @@ const STATUSES = {
 
 // What the language model had to do with what was spoken
 const TRANSLATED = 'Translated and reworded by the language model'
+const PHRASE = 'In fixed words for this kind of alarm'
 const ORIGINALS = {
   off: 'As received: the translation is off',
   rejected: 'As received: the translation was rejected',
@@ -145,7 +146,10 @@ function time(date) {
   return node
 }
 
-function statusText(status, mutedUntil) {
+function statusText(status, mutedUntil, visualOnly) {
+  if (visualOnly) {
+    return 'Visual only'
+  }
   if (!mutedUntil) {
     return known(STATUSES, status, status)
   }
@@ -182,7 +186,11 @@ function spokenText(spoken, status) {
   const quote = element('p', '', text)
   quote.lang = language
   const translated = translation === 'translated'
-  const how = translated ? TRANSLATED : known(ORIGINALS, translation, 'As received')
+  const how = translated
+    ? TRANSLATED
+    : translation === 'phrase'
+      ? PHRASE
+      : known(ORIGINALS, translation, 'As received')
   const voice = languageName(language)
   return [
     element(
@@ -191,7 +199,7 @@ function spokenText(spoken, status) {
       element(
         'small',
         'label',
-        translated ? `Spoken in ${voice}` : `Spoken with the voice for ${voice}`
+        translated || translation === 'phrase' ? `Spoken in ${voice}` : `Spoken with the voice for ${voice}`
       ),
       quote,
       element('small', '', reason ? `${how} (${reason})` : how)
@@ -200,7 +208,8 @@ function spokenText(spoken, status) {
 }
 
 function currentNotification({
-  id, source, key, state, status, message, spoken, raisedAt, mutedUntil
+  id, source, key, state, status, message, spoken, raisedAt, mutedUntil,
+  visualOnly
 }) {
   const severity = Object.hasOwn(ALARM_STATES, state) ? state : 'alert'
   const node = element(
@@ -210,7 +219,7 @@ function currentNotification({
       'div',
       'head',
       element('strong', '', ALARM_STATES[severity]),
-      element('span', '', statusText(status, mutedUntil))
+      element('span', '', statusText(status, mutedUntil, visualOnly))
     ),
     element('small', 'label', 'Received'),
     element('p', 'message', message || key),

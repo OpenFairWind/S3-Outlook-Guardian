@@ -95,6 +95,13 @@ function serverStatus(entry, value) {
   return 'ACTIVE'
 }
 
+/** Whether a notification asks for no sound, without having been silenced */
+const asksForNoSound = (value) =>
+  Array.isArray(value?.method) &&
+  value.method.length > 0 &&
+  !value.method.includes('sound') &&
+  !value.status?.silenced
+
 /**
  * The notifications each device has received, from the list of its alarms. Older
  * firmware has no such list, only the `latest` one in its status.
@@ -296,15 +303,34 @@ class NotificationLog {
       : 'CLEARED'
   }
 
+  /** Whether any device keeps this notification quiet for a time */
+  isMuted(key) {
+    return [...this.devices].some(([id, device]) => {
+      const entry = newestOf(device, key)
+      return (
+        entry !== undefined &&
+        (Date.parse(entry.mutedUntil) > this.now() ||
+          this.statusOf(id, entry) === 'SNOOZED')
+      )
+    })
+  }
+
   describe(deviceId, entry) {
     const status = this.statusOf(deviceId, entry)
     const { mutedUntil, ...rest } = entry
     const muted =
       ['SNOOZED', 'SILENCED'].includes(status) &&
       Date.parse(mutedUntil) > this.now()
+    // A mute removes the sound from the notification too, for all the devices.
+    const visualOnly =
+      status === 'SILENCED' &&
+      entry.source === 'signalk' &&
+      asksForNoSound(this.lookup(entry.key)) &&
+      !this.isMuted(entry.key)
     return {
       ...rest,
       ...(muted ? { mutedUntil } : {}),
+      ...(visualOnly ? { visualOnly } : {}),
       device: deviceId,
       status,
       current: RAISED.includes(status)

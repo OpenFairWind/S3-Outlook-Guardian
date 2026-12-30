@@ -232,6 +232,10 @@
             "type": "string",
             "format": "date-time",
             "description": "When the sound comes back, if it was muted with this API"
+          },
+          "visualOnly": {
+            "type": "boolean",
+            "description": "True if the notification is SILENCED because it asks for no sound, not because a device muted it"
           }
         }
       },
@@ -299,8 +303,8 @@
           "language": { "type": "string", "description": "The language of the voice", "example": "it-IT" },
           "translation": {
             "type": "string",
-            "enum": ["translated", "off", "rejected", "failed", "late", "too long"],
-            "description": "translated: `text` comes from the language model. Otherwise it is the message as received, and this is why."
+            "enum": ["translated", "phrase", "off", "rejected", "failed", "late", "too long"],
+            "description": "translated: `text` comes from the language model. phrase: it is a fixed sentence of the device. Otherwise it is the message as received, and this is why."
           },
           "reason": { "type": "string", "description": "Why the translation was rejected", "example": "the numbers differ" }
         }

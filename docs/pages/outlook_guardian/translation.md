@@ -11,7 +11,7 @@ The voice of the device pronounces a text in its language, but does not translat
 
 | Notification | Spoken with `it-IT` |
 |--------------|---------------------|
-| `ENG STBD HI TEMP 104C` | "Temperatura motore a dritta: 104 gradi Celsius." |
+| `House bank below 12.4 V` | "Le batterie di servizio sono sotto i 12,4 volt." |
 | `Emergency alarm. mob.` | "Uomo a mare." |
 | `Technical warning. Bilge pump running. Engine room.` | "Allarme: pompa di sentina in funzione nella sala macchine." |
 
@@ -25,9 +25,27 @@ Some programs show in the notification how they have worked it out. Nobody can f
 |--------------|---------------------|
 | `shoal under the vessel: charted -0.5 m (±0.25 m) + 1.89 m water level (signalk-tide) − draft 1.9 m − wave 0 m − margin 0.3 m → μ = −0.81 m, σ = 0.27 m, P = > 99 %` | "shoal under the vessel, probability over 99%" |
 
-The language model translates the rest of the sentence; the device adds the probability to its answer in the language of the voice, because small models leave it out.
+If the sum starts with `land`, there is land instead of a shoal, and the device says so. The language model translates the rest of the sentence; the device adds the probability to its answer in the language of the voice, because small models leave it out.
 
 This applies to a sum after a colon that ends in `→` and one of the statistics `μ`, `σ` and `P`. The whole text is on the display and in the web application. If only the calculation changes, the alarm is not announced anew, and stays acknowledged or muted.
+
+### Fixed sentences for the greatest dangers
+
+The device knows some dangerous notifications by their form. It says these in fixed words in every language of the voice, at once and without the language model, so also when the model cannot be reached:
+
+| Notification | Spoken with `it-IT` |
+|--------------|---------------------|
+| `SHALLOW S 100 m -7 m` | "Bassi fondali, 7 metri di profondità, verso sud a 100 metri." |
+| `shoal under the vessel: …, P = > 99 %` | "Secca sotto la barca. Probabilità superiore al 99 per cento." |
+| `shoal ahead in 27 s: land + …, P = > 99 %` | "Terra a prua tra 27 secondi. Probabilità superiore al 99 per cento." |
+| `ENG STBD HI TEMP 104C` | "Alta temperatura motore di dritta: 104 gradi Celsius." |
+| `Collision risk: ANKIE, CPA 0.06 NM in 2 min` | "Rischio di collisione con ANKIE: distanza minima di passaggio 0,06 miglia nautiche tra 2 minuti." |
+
+In `SHALLOW`, the first number is the distance and the negative one the height of the bottom, so `-7 m` is a depth of 7 meters. For an engine, the side and the value may be missing, and it may be the temperature or the pressure, of the oil or not. An MMSI is not read out: such a vessel is "unnamed".
+
+### No abbreviations
+
+Whatever is spoken, translated or not, has its units, signs and percentages written out in the language of the voice: `-5 °C` is "meno 5 gradi Celsius". In an original, abbreviations such as `STBD`, `CPA` or `XTE` are written out in English. The display and the web application show what was received.
 
 ## Choose a model
 
@@ -43,7 +61,7 @@ Any server with an API compatible with the chat completions of OpenAI will do. E
 
 A server on board keeps working without an internet connection. With one on the internet, the text of every alarm leaves the boat.
 
-The prompt was tuned with `translategemma:4b` on Ollama, which answers in about 0.3 s on a recent Mac. `qwen2.5:3b` also works but makes more mistakes. Models that reason before they answer are often too slow.
+The prompt was tuned with `translategemma:4b` on Ollama, which answers in about 0.5 s on a recent Mac. If other programs use the same server with large models, it may unload this one or keep the device waiting: give the device a server of its own. `qwen2.5:3b` also works but makes more mistakes. Models that reason before they answer are often too slow.
 
 ## Prepare Ollama
 
@@ -79,23 +97,28 @@ After a change the device sends the sentence "Low oil pressure" as a test. The r
 |--------|---------|
 | Off | No server address is set |
 | Working (0.3 s): … | The latest translation and the time it took |
-| Rejected, the numbers differ: … | The latest answer was not good enough, so the original is spoken |
+| Rejected, the numbers differ: … | The latest answer was not good enough, and neither was the one before it, so the original is spoken |
 | Failed: … | The server cannot be reached or reports an error, such as a model it does not have. Tried again after a minute. |
 
 The [web application of the Signal K plugin](signalk_plugin#received-and-spoken) shows for every notification what was received and what was spoken.
 
 ## What can go wrong
 
-**An alarm never depends on the model.** The LED and the display react at once, and the original text is spoken if the translation is late, fails or is rejected. A translation that comes late is spoken as soon as it arrives.
+**An alarm never depends on the model.** The LED and the display react at once, and the original text is spoken if the translation is late, fails or is rejected. After an answer that is rejected, the model is told what is wrong and asked once more. A translation that comes late is spoken as soon as it arrives.
 
 Language models make mistakes. While this was developed, `translategemma:4b` turned "STBD" into the port side and "Man overboard" into "people on board". The device therefore writes out common abbreviations and the symbols μ (mean) and σ (standard deviation), gives the model the right words for the terms of the sea, and rejects an answer in which
 
 - a number is missing, changed or added,
 - port or starboard is missing, swapped or added,
+- a direction of the compass is missing or another one,
+- a number has got another unit, or a unit is missing,
+- a value below zero has lost its sign,
+- the depth is another number, such as the distance,
+- "high" or "low" is missing,
+- a limit has lost its "above" or "below", or a reading is taken for the limit,
 - a safety term is missing: man overboard, abandon ship, fire, collision, anchor or shoal,
-- a time given in seconds or minutes has lost its unit,
 - there are letters the voice cannot read, or far too many words.
 
-**These checks do not catch every mistake.** Two that passed them: "oil pressure", without a value, became "low oil pressure", and "11.4 volts, limit 12 volts" was said to exceed the limit. The display always shows the original message, so check it there. Try the alarms that matter on your boat before you rely on their translation, and leave the translation off if the crew understands the original.
+**These checks do not catch every mistake.** Some that passed them: "oil pressure", without a value, became "low oil pressure", and a collision risk lost the name of the other vessel. The display always shows the original message, so check it there. Try the alarms that matter on your boat before you rely on their translation, and leave the translation off if the crew understands the original.
 
 The [messages of the Signal K plugin](signalk_plugin), the welcome message and the setup guide are not translated.

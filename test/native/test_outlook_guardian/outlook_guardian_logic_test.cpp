@@ -339,6 +339,14 @@ void test_saved_mute(void) {
                    saved_mute_action(false, false, false, 0, 0, 60000));
 }
 
+void test_speaks_without_sound(void) {
+  TEST_ASSERT_TRUE(speaks_without_sound(true, false, false));
+  TEST_ASSERT_FALSE(speaks_without_sound(false, false, false));
+  // Silenced by somebody
+  TEST_ASSERT_FALSE(speaks_without_sound(true, true, false));
+  TEST_ASSERT_FALSE(speaks_without_sound(true, false, true));
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_signalk_states);
@@ -372,5 +380,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_split_speech_at_sentences);
   RUN_TEST(test_split_speech_keeps_characters_whole);
   RUN_TEST(test_saved_mute);
+  RUN_TEST(test_speaks_without_sound);
   return UNITY_END();
 }

@@ -22,6 +22,7 @@ With the device on the network, this step adapts it to the vessel and its crew, 
 | Speech speed | 100 | In percent, from 50 to 200. |
 | Volume | 50 | In percent. |
 | Repeat an unacknowledged alarm every | 30 | In seconds. 0 speaks each alarm once. |
+| Speak the notifications sent without sound, too | Off | See [notifications without sound](alarm_sources#notifications-without-sound). |
 | Mute an alarm for | 300 | In seconds, from 1 to 86400 (a day). See [Mute times](#mute-times). |
 | Other mute times by Signal K path | *(empty)* | Exceptions, as `path = seconds`, separated by commas. |
 | Speak a welcome message at startup | On | Untick to start silently. |

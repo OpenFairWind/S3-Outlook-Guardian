@@ -60,6 +60,7 @@ Both input adapters translate their protocol into the same record, keyed by a so
 | `severity` | One of *alert*, *warning*, *alarm*, *emergency*, totally ordered |
 | `message` | The sentence to speak and display |
 | `audible` | Whether the source wants the alarm to sound (Signal K `method` contains `sound`; NMEA 2000 state is not *Silenced*) |
+| `silenced`, `had_sound` | Signal K only: whether somebody has silenced it, as opposed to a source that sent it without sound |
 | `remote_acknowledged` | Acknowledged elsewhere on the network |
 | `acknowledged`, `snoozed`, `snoozed_at_ms`, `snooze_ms` | Local operator actions, and the mute time of this alarm |
 | `spoken`, `spoken_at_ms`, `raised_at_ms` | Speech history, used by the scheduler |
@@ -94,7 +95,7 @@ Two invariants govern the diagram:
 1. **A change is a new alarm.** If the severity or the message of an alarm changes — a warning escalates to an alarm, or a level crosses a second threshold — every operator action taken on the earlier version is discarded and the alarm is announced again. Acknowledging a condition is not consent to ignore its deterioration.
 2. **Only the source clears.** Neither button removes an alarm. The LED stays lit, steadily, for as long as the condition exists, so that an acknowledged hazard remains visible.
 
-Only alarms in the *Pending* state that are also `audible` are eligible for speech. The LED blinks while at least one alarm is *Pending* and is steady otherwise.
+Only alarms in the *Pending* state that are also `audible`, or sent without sound if the user wants to hear those, are eligible for speech. The LED blinks while at least one alarm is *Pending* and is steady otherwise.
 
 ## 3. Arbitration between sources
 

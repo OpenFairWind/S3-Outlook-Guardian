@@ -108,7 +108,7 @@ With a [language model](translation) set up on the device, what is spoken is not
 - **Received**: the message of the notification, unchanged.
 - **Spoken in** the language set on the device: the sentence given to the voice, translated and reworded by the language model.
 
-If the original was spoken instead, it says *Spoken with the voice for* that language, and the line below the sentence tells why:
+An alarm for which the device has a [fixed sentence](translation#fixed-sentences-for-the-greatest-dangers) says *In fixed words for this kind of alarm*. If the original was spoken instead, it says *Spoken with the voice for* that language, and the line below the sentence tells why:
 
 | Line | Meaning |
 |------|---------|
@@ -128,6 +128,8 @@ It is the latest announcement that is shown, from the moment it starts: a transl
 | **MUTE** | Stops the sound for a time, like the *Snooze* button of the device | `["visual"]`, then the value it had before |
 
 Both act on the one notification they belong to, whereas the buttons of a device act on all its alarms. Both change the notification on the server, and so silence it on every device. The LED stays lit until the condition clears.
+
+A notification marked *Visual only* was not muted: its `method` does not contain `sound`, so the device shows it but does not speak it. *Muted* means that it was silenced. If another program silences a notification only by removing `sound` from its `method`, it is shown as *Visual only* too.
 
 The mute time is 300 seconds, unless you set another one [on the device](usage#mute-times), for all the notifications or by Signal K path. The device whose card the button is on applies its own mute time, and then turns the sound back on for all of them. The card shows until when. A notification that changes is announced again at once.
 
@@ -237,9 +239,9 @@ The messages are kept in memory and forgotten when the server restarts.
 }
 ```
 
-`spoken` is what the device has last said about the notification: `null` if nothing yet, and missing if its firmware does not tell. `translation` is `translated`, or, if `text` is the original, the reason: `off`, `rejected`, `failed`, `late` or `too long`. With `rejected`, `reason` tells what was wrong with the translation.
+`spoken` is what the device has last said about the notification: `null` if nothing yet, and missing if its firmware does not tell. `text` is what the voice was given, without abbreviations. `translation` is `translated`, `phrase` for a [fixed sentence](translation#fixed-sentences-for-the-greatest-dangers), or, if `text` is the original, the reason: `off`, `rejected`, `failed`, `late` or `too long`. With `rejected`, `reason` tells what was wrong with the translation.
 
-`current` tells whether the notification is still raised. The `status` is `ACTIVE`, `SNOOZED`, `SILENCED`, `ACK`, `CLEARED` or `REPLACED`. After a request to acknowledge or mute, it follows within about a second, when the device has reported it. A request that no longer fits the notification, because it has cleared or changed meanwhile, is answered with status 409. Muting also fails with 409 if the firmware of the device is too old, with 502 if the device does not confirm, and with 503 if it is offline. `mutedUntil` tells when the sound of a notification muted through the API comes back.
+`current` tells whether the notification is still raised. The `status` is `ACTIVE`, `SNOOZED`, `SILENCED`, `ACK`, `CLEARED` or `REPLACED`. After a request to acknowledge or mute, it follows within about a second, when the device has reported it. A request that no longer fits the notification, because it has cleared or changed meanwhile, is answered with status 409. Muting also fails with 409 if the firmware of the device is too old, with 502 if the device does not confirm, and with 503 if it is offline. `mutedUntil` tells when the sound of a notification muted through the API comes back. `visualOnly` is `true` if a notification is `SILENCED` because it asks for no sound, and missing otherwise.
 
 ### Without the plugin
 

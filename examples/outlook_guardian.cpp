@@ -177,6 +177,7 @@ class GuardianConfig : public FileSystemSaveable {
     root["repeat_interval"] = repeat_interval_s_;
     root["mute_time"] = mute_time_s_;
     root["mute_limits"] = mute_limits_text_;
+    root["speak_silent"] = speak_silent_;
     root["welcome_enabled"] = welcome_enabled_;
     root["welcome_message"] = welcome_message_;
     root["setup_guide"] = setup_guide_enabled_;
@@ -211,6 +212,7 @@ class GuardianConfig : public FileSystemSaveable {
     }
     mute_time_s_ = constrain(
         mute_time_s_, 1, static_cast<int>(outlook_guardian::kMaxMuteTime));
+    speak_silent_ = config["speak_silent"] | speak_silent_;
     welcome_enabled_ = config["welcome_enabled"] | welcome_enabled_;
     welcome_message_ = config["welcome_message"] | welcome_message_;
     welcome_message_.trim();
@@ -236,6 +238,8 @@ class GuardianConfig : public FileSystemSaveable {
     return outlook_guardian::mute_time(mute_limits_, key.c_str(),
                                        mute_time_s_);
   }
+  // Whether to speak the notifications that ask for no sound, too.
+  bool speak_silent() const { return speak_silent_; }
   bool welcome_enabled() const { return welcome_enabled_; }
   // Empty for the standard announcement in the configured language.
   String welcome_message() const { return locked(welcome_message_); }
@@ -287,6 +291,7 @@ class GuardianConfig : public FileSystemSaveable {
   int mute_time_s_ = outlook_guardian::kDefaultMuteTime;
   String mute_limits_text_;
   std::vector<outlook_guardian::MuteLimit> mute_limits_;
+  bool speak_silent_ = false;
   bool welcome_enabled_ = true;
   String welcome_message_;
   bool setup_guide_enabled_ = true;
@@ -317,6 +322,7 @@ const String ConfigSchema(const GuardianConfig& obj) {
          R"###(,"repeat_interval":{"title":"Repeat an unacknowledged alarm every (s, 0 = speak once)","type":"integer"})###"
          R"###(,"mute_time":{"title":"Mute an alarm for (s)","type":"integer"})###"
          R"###(,"mute_limits":{"title":"Other mute times by Signal K path (path = seconds, comma separated, * = any)","type":"string"})###"
+         R"###(,"speak_silent":{"title":"Speak the notifications sent without sound, too (not those acknowledged or muted)","type":"boolean"})###"
          R"###(,"welcome_enabled":{"title":"Speak a welcome message at startup","type":"boolean"})###"
          R"###(,"welcome_message":{"title":"Welcome message (empty = the standard announcement)","type":"string"})###"
          R"###(,"setup_guide":{"title":"Speak a step-by-step guide until the device is set up","type":"boolean"}}})###";
@@ -646,6 +652,8 @@ struct TranslationJob {
   uint32_t settings_id = 0;
   // Only keeps the model loaded: the answer does not matter
   bool wake_only = false;
+  // Asks again after an answer that was rejected
+  bool retry = false;
   std::string notification;
   std::string language;
   std::string url;
@@ -800,10 +808,14 @@ void translation_failed(const std::string& error) {
 
 // Ask for the translation of a notification, or, if it is empty, only make
 // the server keep the model loaded. Call only if not busy.
-void start_translation(const String& notification) {
+// `rejected` is an answer that was not good enough, and why.
+void start_translation(const String& notification,
+                       const std::string& rejected = "",
+                       const std::string& reason = "") {
   auto job = std::make_unique<TranslationJob>();
   job->settings_id = translation.settings_id;
   job->wake_only = notification.length() == 0;
+  job->retry = !rejected.empty();
   job->notification = notification.c_str();
   job->language = translation.language.c_str();
   job->url = translation.url;
@@ -813,6 +825,9 @@ void start_translation(const String& notification) {
       translation.settings.parameters.c_str(),
       job->wake_only
           ? "Reply with OK."
+      : job->retry
+          ? outlook_guardian::llm_retry_prompt(job->notification, job->language,
+                                               rejected, reason)
           : outlook_guardian::llm_prompt(job->notification, job->language));
   if (job->body.empty()) {
     translation_failed("the additional parameters are not a JSON object");
@@ -860,6 +875,13 @@ void finish_translation(TranslationJob& job) {
   } else {
     ESP_LOGW(__FILENAME__, "Translation rejected, %s: %s", reason.c_str(),
              job.sentence.c_str());
+    if (!job.retry) {
+      // Told what is wrong, a model often gets it right.
+      start_translation(notification, job.sentence, reason);
+      if (translation.busy) {
+        return;
+      }
+    }
     remember_translation(notification, notification, reason.c_str());
     translation_status->set(String("Rejected, ") + reason.c_str() + ": " +
                             job.sentence.c_str());
@@ -941,6 +963,10 @@ struct Alarm {
   String plain;
   // Whether the source wants the alarm to sound.
   bool audible = true;
+  // Whether the server says that somebody has silenced it, and whether it has
+  // asked for sound before, at this severity. See speaks_without_sound().
+  bool silenced = false;
+  bool had_sound = false;
   bool remote_acknowledged = false;
   // Acknowledged with the button
   bool acknowledged = false;
@@ -967,7 +993,22 @@ struct Alarm {
   // The latest announcement of the current message
   SpokenText announced;
 
-  const String& speech() const { return translated ? translation : plain; }
+  // Whether what is spoken is a sentence of llm_phrase().
+  bool phrase = false;
+
+  // What to give to the voice for the language: without abbreviations.
+  String speech(const String& language) const {
+    const bool original = !translated || rejection.length() > 0;
+    return outlook_guardian::llm_speakable(
+               (original ? plain : translation).c_str(), language.c_str(),
+               original)
+        .c_str();
+  }
+  bool is_audible() const {
+    return audible ||
+           outlook_guardian::speaks_without_sound(config->speak_silent(),
+                                                  silenced, had_sound);
+  }
   bool is_acknowledged() const { return acknowledged || remote_acknowledged; }
   bool is_pending() const { return !is_acknowledged() && !snoozed; }
 };
@@ -1114,7 +1155,7 @@ bool make_room_for(Severity severity) {
 
 void raise_alarm(const String& key, bool from_signalk, Severity severity,
                  const String& message, bool audible, bool remote_acknowledged,
-                 const String& method = "") {
+                 const String& method = "", bool silenced = false) {
   auto it = alarms.find(key);
   if (it == alarms.end()) {
     if (alarms.size() >= kMaxAlarms && !make_room_for(severity)) {
@@ -1146,6 +1187,7 @@ void raise_alarm(const String& key, bool from_signalk, Severity severity,
     ESP_LOGI(__FILENAME__, "Alarm %s%s: %s", key.c_str(),
              remote_acknowledged ? " (acknowledged)"
              : audible           ? ""
+             : silenced          ? " (silenced)"
                                  : " (no sound)",
              message.c_str());
     // The snooze told the server to stop sounding the notification. The
@@ -1165,8 +1207,10 @@ void raise_alarm(const String& key, bool from_signalk, Severity severity,
     latest_notification = {true, key, from_signalk, severity, message, {}};
   }
   alarm.from_signalk = from_signalk;
+  alarm.had_sound = audible || (alarm.had_sound && alarm.severity == severity);
   alarm.severity = severity;
   alarm.audible = audible;
+  alarm.silenced = silenced;
   alarm.remote_acknowledged = remote_acknowledged;
   alarm.method = method;
 }
@@ -1261,13 +1305,27 @@ void process_translations() {
       alarm.translated = false;
     }
   }
+  // What there are proven words for does not need the language model.
+  for (auto& [key, alarm] : alarms) {
+    if (alarm.translated || !alarm.is_pending() || !alarm.is_audible()) {
+      continue;
+    }
+    const std::string phrase = outlook_guardian::llm_phrase(
+        alarm.plain.c_str(), translation.language.c_str());
+    alarm.phrase = !phrase.empty();
+    if (alarm.phrase) {
+      alarm.translation = phrase.c_str();
+      alarm.rejection = "";
+      alarm.translated = true;
+    }
+  }
   if (!translation.configured) {
     return;
   }
 
   const Alarm* next = nullptr;
   for (auto& [key, alarm] : alarms) {
-    if (alarm.translated || !alarm.is_pending() || !alarm.audible ||
+    if (alarm.translated || !alarm.is_pending() || !alarm.is_audible() ||
         alarm.plain.length() == 0 ||
         alarm.plain.length() > kMaxTranslatedBytes) {
       continue;
@@ -1315,7 +1373,7 @@ bool continue_alarm(const Alarm* next, uint32_t now) {
   const auto it = alarms.find(spoken_alarm_key);
   // A changed alarm is marked as not spoken, to start over.
   const bool due = it != alarms.end() && it->second.spoken &&
-                   it->second.is_pending() && it->second.audible;
+                   it->second.is_pending() && it->second.is_audible();
   if (!outlook_guardian::continues_alarm(
           due, due ? it->second.severity : Severity::kNone,
           next != nullptr ? next->severity : Severity::kNone)) {
@@ -1333,11 +1391,16 @@ bool continue_alarm(const Alarm* next, uint32_t now) {
 
 // Keep what is about to be spoken of an alarm, to show it.
 void record_announcement(const String& key, Alarm& alarm) {
-  const char* outcome = outlook_guardian::llm_outcome(
-      translation.configured, alarm.plain.length() > kMaxTranslatedBytes,
-      alarm.translated, alarm.rejection.length() == 0,
-      translation.failed || !translation_available());
-  alarm.announced = {alarm.speech(), config->language(), outcome,
+  const char* outcome =
+      alarm.translated && alarm.phrase
+          ? "phrase"
+          : outlook_guardian::llm_outcome(
+                translation.configured,
+                alarm.plain.length() > kMaxTranslatedBytes, alarm.translated,
+                alarm.rejection.length() == 0,
+                translation.failed || !translation_available());
+  const String language = config->language();
+  alarm.announced = {alarm.speech(language), language, outcome,
                      alarm.translated ? alarm.rejection : String()};
   if (latest_notification.key == key) {
     latest_notification.announced = alarm.announced;
@@ -1364,7 +1427,7 @@ void process_alarms() {
     led_severity = max(led_severity, alarm.severity);
     pending = pending || alarm.is_pending();
 
-    if (!alarm.is_pending() || !alarm.audible ||
+    if (!alarm.is_pending() || !alarm.is_audible() ||
         alarm.message.length() == 0 ||
         !outlook_guardian::speech_due(alarm.spoken, alarm.spoken_at_ms,
                                       repeat_interval_ms, now) ||
@@ -1392,7 +1455,7 @@ void process_alarms() {
     next->spoken = true;
     next->spoken_at_ms = now;
     spoken_alarm_key = *next_key;
-    spoken_alarm_pieces = speech_pieces(next->speech());
+    spoken_alarm_pieces = speech_pieces(next->speech(config->language()));
     record_announcement(*next_key, *next);
     continue_alarm(nullptr, now);
   }
@@ -1489,7 +1552,7 @@ void draw_streams() {
 const char* alarm_status(const Alarm& alarm) {
   return alarm.is_acknowledged() ? "ACK"
          : alarm.snoozed         ? "SNOOZED"
-         : !alarm.audible        ? "SILENCED"
+         : !alarm.is_audible()   ? "SILENCED"
                                  : "ACTIVE";
 }
 
@@ -1619,8 +1682,9 @@ void handle_sk_notification(const String& path, JsonVariantConst value) {
   const bool has_method = method.is<JsonArrayConst>();
   const bool acknowledged = (has_method && method.size() == 0) ||
                             (value["status"]["acknowledged"] | false);
-  const bool audible = (!has_method || json_array_contains(method, "sound")) &&
-                       !(value["status"]["silenced"] | false);
+  const bool silenced = value["status"]["silenced"] | false;
+  const bool audible =
+      (!has_method || json_array_contains(method, "sound")) && !silenced;
   String method_json;
   if (has_method) {
     serializeJson(method, method_json);
@@ -1632,7 +1696,7 @@ void handle_sk_notification(const String& path, JsonVariantConst value) {
     message = compose_sk_alarm_message(path, severity);
   }
   raise_alarm(path, true, severity, message, audible, acknowledged,
-              method_json);
+              method_json, silenced);
 }
 
 // Subscribes to one of the configured notification paths, which may contain
@@ -1927,7 +1991,7 @@ void raise_n2k_alarms() {
          now - alert.raised_at_ms > kN2kAlertTextWaitMs)) {
       raise_alarm(key, false, n2k_alert_severity(alert),
                   compose_n2k_alert_message(alert), !alert.silenced,
-                  alert.acknowledged);
+                  alert.acknowledged, "", alert.silenced);
     }
   }
 }

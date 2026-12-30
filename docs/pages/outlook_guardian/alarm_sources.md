@@ -61,10 +61,16 @@ The `message` text is spoken as it is. A notification without a message is shown
 | `method` | Meaning for the device |
 |----------|-----------------------|
 | Contains `sound`, or is missing | Spoken |
-| Does not contain `sound` | Silenced somewhere else: not spoken, LED on |
+| Does not contain `sound` | Sent without sound, or silenced somewhere else: not spoken, LED on |
 | Empty list | Acknowledged somewhere else: not spoken, LED steady |
 
 The `status.silenced` and `status.acknowledged` fields reported by servers with the Notifications API are honoured in the same way.
+
+### Notifications without sound
+
+Some sources send a notification only to be shown, with `["visual"]` as its `method`. Turn on *Speak the notifications sent without sound, too* under **Speech and alarms** to hear them as well. It applies at once. They can be acknowledged and muted like any other alarm.
+
+The device still keeps quiet about a notification that is acknowledged, that the server reports as silenced, or that had `sound` before and has lost it: somebody has silenced that one. It cannot know this about a notification that was silenced before the device connected, unless the server reports it.
 
 ### What the buttons send
 

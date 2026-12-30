@@ -113,6 +113,135 @@ void test_probability(void) {
   assert_text("Bene.", llm_complete("a, probability high", "Bene.", "it-IT"));
 }
 
+// Land has no depth, so the mean is minus infinity.
+void test_plain_land(void) {
+  assert_text("shoal ahead in 27 s, land, probability over 99%",
+              llm_plain("shoal ahead in 27 s: land + 1.48 m water level "
+                        "(signalk-tide) − draft 1.9 m − wave 0 m − margin 0.3 "
+                        "m → μ = −∞ m, σ = 0.27 m, P = > 99 %"));
+}
+
+void test_plain_shallow(void) {
+  assert_text("Shallow water, depth 7 m, 100 m to the south",
+              llm_plain("SHALLOW S 100 m -7 m"));
+  assert_text("Shallow water, depth 2.5 m, 0.3 NM to the north-northeast",
+              llm_plain("SHALLOW NNE 0.3NM \u22122.5m"));
+  assert_text("Shallow water, depth 7 m, 100 m away",
+              llm_plain("Shallow 100 m -7 m"));
+  for (const char* message :
+       {"Shallow water", "SHALLOW ", "SHALLOW S", "SHALLOW S 100 m",
+        "SHALLOW S 100 m 7 m", "SHALLOW X 100 m -7 m", "SHALLOW S 100 m - m",
+        "SHALLOW S 100 kn -7 m", "SHALLOW S 100 m -7 m now"}) {
+    assert_text(message, llm_plain(message));
+  }
+}
+
+void test_plain_mmsi(void) {
+  assert_text("Collision risk: an unnamed vessel, CPA 0.02 NM in 5 min",
+              llm_plain("Collision risk: MMSI 244013506, CPA 0.02 NM in 5 "
+                        "min"));
+  assert_text("MMSI 12", llm_plain("MMSI 12"));
+  assert_text("MMSI ", llm_plain("MMSI "));
+}
+
+// --- Fixed sentences ------------------------------------------------------
+
+std::string phrase(const char* notification, const char* language) {
+  return llm_phrase(llm_plain(notification), language);
+}
+
+void test_phrase_shallow(void) {
+  const char* const notification = "SHALLOW S 100 m -7 m";
+  assert_text("Bassi fondali, 7 metri di profondità, verso sud a 100 metri.",
+              phrase(notification, "it-IT"));
+  assert_text("Shallow water, 7 meters deep, 100 meters to the south.",
+              phrase(notification, "en-US"));
+  assert_text("Flaches Wasser, 7 Meter tief, 100 Meter in Richtung Süden.",
+              phrase(notification, "de-DE"));
+  assert_text("Aguas poco profundas, 7 metros de profundidad, a 100 metros "
+              "hacia el sur.",
+              phrase(notification, "es-ES"));
+  assert_text("Eaux peu profondes, 7 mètres de profondeur, à 100 mètres vers "
+              "le sud.",
+              phrase(notification, "fr-FR"));
+  assert_text("Eaux peu profondes, 2,5 mètres de profondeur, à 1 mille "
+              "nautique vers l'ouest-nord-ouest.",
+              phrase("SHALLOW WNW 1 NM -2.5 m", "fr-FR"));
+}
+
+void test_phrase_shoal(void) {
+  assert_text("Secca sotto la barca. Probabilità superiore al 99 per cento.",
+              phrase(kShoal, "it-IT"));
+  assert_text("Shoal ahead in 90 seconds. Probability 24 percent.",
+              llm_phrase("shoal ahead in 90 s, probability 24%", "en-US"));
+  assert_text("Possibile secca a prua tra 93 secondi.",
+              llm_phrase("shoal risk ahead in 93 s", "it-IT"));
+  assert_text("Terra a prua tra 27 secondi.",
+              llm_phrase("shoal ahead in 27 s, land", "it-IT"));
+}
+
+void test_phrase_collision(void) {
+  assert_text("Rischio di collisione con ANKIE: distanza minima di passaggio "
+              "0,06 miglia nautiche tra 2 minuti.",
+              phrase("Collision risk: ANKIE, CPA 0.06 NM in 2 min", "it-IT"));
+  assert_text("Rischio di collisione con una nave senza nome: distanza minima "
+              "di passaggio 0,02 miglia nautiche tra meno di un minuto.",
+              phrase("Collision risk: MMSI 244009421, CPA 0.02 NM in 0 min",
+                     "it-IT"));
+}
+
+void test_phrase_engine(void) {
+  const char* const notification = "ENG STBD HI TEMP 104C";
+  assert_text("Alta temperatura motore di dritta: 104 gradi Celsius.",
+              phrase(notification, "it-IT"));
+  assert_text("High temperature of the starboard engine: 104 degrees Celsius.",
+              phrase(notification, "en-US"));
+  assert_text("Hohe Temperatur im Steuerbordmotor: 104 Grad Celsius.",
+              phrase(notification, "de-DE"));
+  assert_text("Temperatura alta del motor de estribor: 104 grados Celsius.",
+              phrase(notification, "es-ES"));
+  assert_text("Température élevée du moteur tribord : 104 degrés Celsius.",
+              phrase(notification, "fr-FR"));
+  assert_text("Bassa pressione olio motore di sinistra.",
+              phrase("Low oil pressure port engine", "it-IT"));
+  assert_text("Alta temperatura motore: 98,5 gradi Celsius.",
+              phrase("Engine high temp: 98.5 °C", "it-IT"));
+  for (const char* message :
+       {"ENG STBD TEMP 104C", "ENG HI TEMP 104V", "ENG HI TEMP 104",
+        "ENG HI LO TEMP", "ENG HI TEMP HI", "ENG 2 HI TEMP 104C",
+        "ENG STBD HI TEMP 104C limit 95C", "ENG STBD coolant HI TEMP",
+        "HI TEMP 104C", "ENG STBD PORT HI TEMP"}) {
+    assert_text("", phrase(message, "it-IT"));
+  }
+}
+
+// Anything it does not know in full is left to the language model.
+void test_phrase_none(void) {
+  for (const char* message :
+       {"", "Low oil pressure", "shoal ahead", "shoal ahead in a while",
+        "shoal ahead in 30 s, turn to port", "Collision risk",
+        "Collision risk: X, CPA 1 NM in 2 min, turn", "Shallow water",
+        "Collision risk: , CPA 1 NM in 2 min"}) {
+    assert_text("", phrase(message, "it-IT"));
+  }
+}
+
+// --- Voice ----------------------------------------------------------------
+
+void test_speakable(void) {
+  assert_text("Congelatore sopra meno 5 gradi Celsius",
+              llm_speakable("Congelatore sopra -5 °C", "it-IT", false));
+  assert_text("12,4 volt, 1 metro, 30 per cento, 25 gradi",
+              llm_speakable("12.4 V, 1 m, 30 %, 25°", "it-IT", false));
+  assert_text("starboard engine 104 degrees Celsius, over 2.5 meters",
+              llm_speakable("STBD ENG 104C, > 2.5m", "en-US", true));
+  // What needs nothing is left alone, as are dashes
+  for (const char* text : {"", "Uomo a mare.", "Uscita 10-12", "°", "a ° b",
+                           "Motore 2 spento", "1.013,25 ettopascal"}) {
+    assert_text(text, llm_speakable(text, "it-IT", true));
+  }
+}
+
 // --- Request --------------------------------------------------------------
 
 void test_chat_url(void) {
@@ -140,14 +269,14 @@ void test_expand(void) {
   assert_text("Alarm. man overboard.", llm_expand("Alarm. mob."));
   assert_text("0.2 nautical miles", llm_expand("0.2nm"));
   assert_text("0.2 nautical miles", llm_expand("0.2 nm"));
-  assert_text("in 30 seconds, 190 m ahead, 0.02 nautical miles, 5 minutes",
+  assert_text("in 30 seconds, 190 meters ahead, 0.02 nautical miles, 5 minutes",
               llm_expand("in 30 s, 190 m ahead, 0.02 NM, 5 min"));
   // Words that only look like abbreviations
   assert_text("press Hi, mobile, engage, C", llm_expand("press Hi, mobile, "
                                                         "engage, C"));
   assert_text("température", llm_expand("température"));
   // Greek letters, and the micro sign that looks like one of them
-  assert_text("mean = -1.02 m, standard deviation=2 m",
+  assert_text("mean = -1.02 meters, standard deviation=2 meters",
               llm_expand("μ = -1.02 m, σ=2 m"));
   assert_text("mean = 3", llm_expand("\u00b5 = 3"));
   assert_text("5 μm", llm_expand("5 μm"));
@@ -179,6 +308,13 @@ void test_prompt(void) {
   TEST_ASSERT_FALSE(has(plain, "numbers ("));
   TEST_ASSERT_TRUE(has(llm_prompt("Depth 1.8 m, limit 2.5 m", "de-DE"),
                        "numbers (1.8, 2.5)"));
+  TEST_ASSERT_TRUE(has(llm_prompt("Freezer above -5 °C", "it-IT"),
+                       "\"sopra i\" meno 5"));
+  TEST_ASSERT_TRUE(has(llm_prompt("Wind from SSW", "it-IT"),
+                       "\"south-southwest\" is \"sud-sud-ovest\""));
+  const std::string retry =
+      llm_retry_prompt("Low oil", "it-IT", "Olio 3", "the numbers differ");
+  TEST_ASSERT_TRUE(has(retry, "\"Olio 3\" (the numbers differ)"));
 }
 
 void test_request(void) {
@@ -270,6 +406,48 @@ void test_rejects_wrong_answers(void) {
                             "Pressione olio al livello di 1.", "it-IT"));
 }
 
+// More of them, and what a small slip could do
+void test_rejects_dangerous_answers(void) {
+  const char* const shallow = "Shallow water, depth 7 m, 100 m to the south";
+  TEST_ASSERT_TRUE(accepts(shallow, "Bassi fondali, 7 metri di profondità, "
+                           "verso sud a 100 metri.", "it-IT"));
+  TEST_ASSERT_TRUE(accepts(shallow, "Flaches Wasser, 7 Meter Tiefe, 100 Meter "
+                           "südlich.", "de-DE"));
+  TEST_ASSERT_FALSE(accepts(shallow, "Bassi fondali, 7 metri di profondità, "
+                            "verso nord a 100 metri.", "it-IT"));
+  TEST_ASSERT_FALSE(accepts(shallow, "Bassi fondali, 7 metri di profondità, a "
+                            "100 metri.", "it-IT"));
+  TEST_ASSERT_FALSE(accepts(shallow, "Bassi fondali, 100 metri di profondità, "
+                            "verso sud a 7 metri.", "it-IT"));
+  TEST_ASSERT_FALSE(accepts("0.3 NM to the north-northeast",
+                            "0,3 miglia nautiche a nord-est.", "it-IT"));
+  TEST_ASSERT_FALSE(accepts("Freezer above -5 °C", "Gefrierschrank unter minus "
+                            "5 Grad Celsius.", "de-DE"));
+  TEST_ASSERT_FALSE(accepts("Freezer above -5 °C", "Congelatore sopra i 5 "
+                            "gradi Celsius.", "it-IT"));
+  TEST_ASSERT_FALSE(accepts("Freezer above -5 °C", "Congelatore a meno 5 gradi "
+                            "Celsius.", "it-IT"));
+  TEST_ASSERT_TRUE(accepts("Freezer above -5 °C", "Congelatore sopra i meno 5 "
+                           "gradi Celsius.", "it-IT"));
+  const char* const depth = "Depth below keel 1.8 m is less than 2.5 m";
+  TEST_ASSERT_FALSE(accepts(depth, "La profondità sotto la chiglia è inferiore "
+                            "a 1,8 metri e a 2,5 metri.", "it-IT"));
+  TEST_ASSERT_TRUE(accepts(depth, "La profondità sotto la chiglia è di 1,8 "
+                           "metri, inferiore a 2,5 metri.", "it-IT"));
+  TEST_ASSERT_FALSE(accepts("Wind 38 kn", "Vento 38 metri.", "it-IT"));
+  TEST_ASSERT_TRUE(accepts("Freezer above -5 °C", "Le congélateur est à plus "
+                           "de moins 5 degrés Celsius.", "fr-FR"));
+  TEST_ASSERT_TRUE(accepts("0.16 NM", llm_clean("0,16\u202fmilles\u00a0"
+                                                "nautiques").c_str(),
+                           "fr-FR"));
+  TEST_ASSERT_FALSE(accepts("ENG STBD HI TEMP 104C", "Temperatura motore a "
+                            "dritta: 104 gradi Celsius.", "it-IT"));
+  TEST_ASSERT_TRUE(accepts("Low battery", "Batteria scarica.", "it-IT"));
+  // "est" is French for "is"
+  TEST_ASSERT_TRUE(accepts("Bilge pump running", "La pompe de cale est en "
+                           "marche.", "fr-FR"));
+}
+
 void test_accepts_good_answers(void) {
   TEST_ASSERT_TRUE(accepts("Low oil pressure",
                            "Pressione dell'olio troppo bassa.", "it-IT"));
@@ -350,6 +528,16 @@ int main(int argc, char** argv) {
   RUN_TEST(test_plain);
   RUN_TEST(test_plain_leaves_the_others_alone);
   RUN_TEST(test_shoal);
+  RUN_TEST(test_plain_land);
+  RUN_TEST(test_plain_shallow);
+  RUN_TEST(test_plain_mmsi);
+  RUN_TEST(test_phrase_shallow);
+  RUN_TEST(test_phrase_shoal);
+  RUN_TEST(test_phrase_collision);
+  RUN_TEST(test_phrase_engine);
+  RUN_TEST(test_phrase_none);
+  RUN_TEST(test_speakable);
+  RUN_TEST(test_rejects_dangerous_answers);
   RUN_TEST(test_probability);
   RUN_TEST(test_chat_url);
   RUN_TEST(test_chat_url_invalid);
