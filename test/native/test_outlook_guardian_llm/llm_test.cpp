@@ -36,6 +36,83 @@ bool has(const std::string& text, const char* part) {
 
 }  // namespace
 
+// --- Plain speech ---------------------------------------------------------
+
+// As received from a real server
+const char* const kShoal =
+    "shoal under the vessel: charted -0.5 m (±0.25 m) + 1.89 m water level "
+    "(signalk-tide) − draft 1.9 m − wave 0 m − margin 0.3 m → μ = −0.81 m, "
+    "σ = 0.27 m, P = > 99 %";
+
+void test_plain(void) {
+  assert_text("shoal under the vessel, probability over 99%",
+              llm_plain(kShoal));
+  // What comes before the calculation is kept, colons and all
+  assert_text("Warning: shoal in 30 s, 190 m ahead, probability 24%",
+              llm_plain("Warning: shoal in 30 s, 190 m ahead: charted 2 m - "
+                        "draft 1.9 m → μ = 0.1 m, σ = 2 m, P = 24 %"));
+  // And so is what comes after it
+  assert_text("shoal ahead, probability under 5%. Turn to port",
+              llm_plain("shoal ahead: 4 m − 1 m → μ=3 m, P = <5%. Turn to "
+                        "port"));
+  assert_text("shoal ahead, seen by sonar",
+              llm_plain("shoal ahead: 4 m − 1 m → μ = 3 m, seen by sonar"));
+}
+
+void test_plain_leaves_the_others_alone(void) {
+  const char* const messages[] = {
+      "",
+      "Low oil pressure",
+      "Depth below keel 1.8 m is less than 2.5 m",
+      "Wind shift: 10 kn → 25 kn",
+      "Battery: 12.8 V - 11.4 V → check the charger",
+      "4 m − 1 m → μ = 3 m",
+      "Tank 1 → Tank 2: pump running",
+      "Result: 4 m − 1 m → P = high",
+      "→",
+      "a: 1 + 1 → μ",
+      "a: 1 + 1 → μ = ",
+  };
+  for (const char* message : messages) {
+    assert_text(message, llm_plain(message));
+  }
+}
+
+void test_shoal(void) {
+  const std::string plain = llm_plain(kShoal);
+  TEST_ASSERT_TRUE(has(llm_prompt(plain, "it-IT"),
+                       "\"shoal\" is \"secca\""));
+  TEST_ASSERT_TRUE(accepts(plain.c_str(),
+                           "Bassofondo sotto la barca, probabilità superiore "
+                           "al 99%.",
+                           "it-IT"));
+  // It does not say what is wrong
+  TEST_ASSERT_FALSE(accepts(plain.c_str(),
+                            "Presenza di fondale, probabilità superiore al "
+                            "99%.",
+                            "it-IT"));
+}
+
+// The model never sees the probability: it is added to the answer.
+void test_probability(void) {
+  const std::string plain = llm_plain(kShoal);
+  TEST_ASSERT_FALSE(has(llm_prompt(plain, "it-IT"), "99"));
+  assert_text("Bassofondo. Probabilità superiore al 99%.",
+              llm_complete(plain, "Bassofondo.", "it-IT"));
+  assert_text("Untiefe. Wahrscheinlichkeit 24%.",
+              llm_complete("shoal, probability 24%", "Untiefe", "de-DE"));
+  assert_text("Shoal! Probability under 5%.",
+              llm_complete("shoal, probability under 5%", "Shoal!", "en-GB"));
+  TEST_ASSERT_TRUE(accepts(
+      plain.c_str(),
+      llm_complete(plain, "Bassofondo sotto la barca.", "it-IT").c_str(),
+      "it-IT"));
+  // Nothing to add
+  assert_text("", llm_complete(plain, "", "it-IT"));
+  assert_text("Olio.", llm_complete("Low oil", "Olio.", "it-IT"));
+  assert_text("Bene.", llm_complete("a, probability high", "Bene.", "it-IT"));
+}
+
 // --- Request --------------------------------------------------------------
 
 void test_chat_url(void) {
@@ -63,6 +140,8 @@ void test_expand(void) {
   assert_text("Alarm. man overboard.", llm_expand("Alarm. mob."));
   assert_text("0.2 nautical miles", llm_expand("0.2nm"));
   assert_text("0.2 nautical miles", llm_expand("0.2 nm"));
+  assert_text("in 30 seconds, 190 m ahead, 0.02 nautical miles, 5 minutes",
+              llm_expand("in 30 s, 190 m ahead, 0.02 NM, 5 min"));
   // Words that only look like abbreviations
   assert_text("press Hi, mobile, engage, C", llm_expand("press Hi, mobile, "
                                                         "engage, C"));
@@ -178,6 +257,9 @@ void test_rejects_wrong_answers(void) {
                             "Motore di sinistra, temperatura elevata, 104 "
                             "gradi Celsius.",
                             "it-IT"));
+  TEST_ASSERT_FALSE(accepts("Shoal in 30 s, 190 m ahead",
+                            "Bassofondo a 30 metri, 190 metri avanti.",
+                            "it-IT"));
   TEST_ASSERT_FALSE(accepts("Man overboard", "Allarme: Persone a bordo.",
                             "it-IT"));
   TEST_ASSERT_FALSE(accepts("Allarme. propulsion port coolant temperature.",
@@ -205,6 +287,9 @@ void test_accepts_good_answers(void) {
   TEST_ASSERT_TRUE(accepts("Temperature 40°C – high",
                            "Température élevée – 40 °C, à l’arrière.",
                            "fr-FR"));
+  TEST_ASSERT_TRUE(accepts("Shoal in 30 s, 190 m ahead",
+                           "Bassofondo tra 30 secondi, 190 metri avanti.",
+                           "it-IT"));
   TEST_ASSERT_TRUE(accepts("5 minutes left", "Restano 5 minuti.", "it-IT"));
   TEST_ASSERT_TRUE(accepts("Fire in the engine room",
                            "Feuer im Maschinenraum.", "de-DE"));
@@ -232,6 +317,16 @@ void test_holds_back(void) {
   TEST_ASSERT_TRUE(llm_holds_back(true, false, false, 0xffffff00u, 5000, 100));
 }
 
+void test_wakes_model(void) {
+  TEST_ASSERT_TRUE(llm_wakes_model(true, false, 1000, 5000, 6000));
+  TEST_ASSERT_FALSE(llm_wakes_model(true, false, 1000, 5000, 5999));
+  TEST_ASSERT_TRUE(llm_wakes_model(true, true, 1000, 5000, 1001));
+  TEST_ASSERT_FALSE(llm_wakes_model(false, false, 1000, 5000, 9000));
+  TEST_ASSERT_FALSE(llm_wakes_model(false, true, 1000, 5000, 9000));
+  // Across the wrap of millis()
+  TEST_ASSERT_FALSE(llm_wakes_model(true, false, 0xffffff00u, 5000, 100));
+}
+
 void test_outcome(void) {
   TEST_ASSERT_EQUAL_STRING("off",
                            llm_outcome(false, false, false, false, false));
@@ -252,6 +347,10 @@ void test_outcome(void) {
 
 int main(int argc, char** argv) {
   UNITY_BEGIN();
+  RUN_TEST(test_plain);
+  RUN_TEST(test_plain_leaves_the_others_alone);
+  RUN_TEST(test_shoal);
+  RUN_TEST(test_probability);
   RUN_TEST(test_chat_url);
   RUN_TEST(test_chat_url_invalid);
   RUN_TEST(test_expand);
@@ -266,6 +365,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_accepts_good_answers);
   RUN_TEST(test_rejects_ramblings);
   RUN_TEST(test_holds_back);
+  RUN_TEST(test_wakes_model);
   RUN_TEST(test_outcome);
   return UNITY_END();
 }

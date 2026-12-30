@@ -310,6 +310,35 @@ void test_continues_alarm(void) {
   TEST_ASSERT_FALSE(continues_alarm(false, Severity::kAlarm, Severity::kNone));
 }
 
+void test_saved_mute(void) {
+  using Action = SavedMuteAction;
+  // The mute time runs: nothing to do, whatever the server says meanwhile
+  TEST_ASSERT_TRUE(Action::kWait ==
+                   saved_mute_action(true, true, false, 0, 0, 90000));
+  TEST_ASSERT_TRUE(Action::kWait ==
+                   saved_mute_action(true, true, true, 0, 0, 90000));
+  // After a restart: silent, and no longer snoozed
+  TEST_ASSERT_TRUE(Action::kRestore ==
+                   saved_mute_action(true, false, false, 0, 0, 100));
+  // Wait for the server, then try again, but not forever
+  TEST_ASSERT_TRUE(Action::kWait ==
+                   saved_mute_action(true, false, false, 1, 4999, 5000));
+  TEST_ASSERT_TRUE(Action::kRestore ==
+                   saved_mute_action(true, false, false, 1, 5000, 5000));
+  TEST_ASSERT_TRUE(Action::kWait ==
+                   saved_mute_action(true, false, false, 3, 4999, 20000));
+  TEST_ASSERT_TRUE(Action::kForget ==
+                   saved_mute_action(true, false, false, 3, 5000, 20000));
+  // The sound is back, or somebody has acknowledged the alarm
+  TEST_ASSERT_TRUE(Action::kForget ==
+                   saved_mute_action(true, false, true, 1, 10, 200));
+  // Not received yet, or cleared
+  TEST_ASSERT_TRUE(Action::kWait ==
+                   saved_mute_action(false, false, false, 0, 0, 59999));
+  TEST_ASSERT_TRUE(Action::kForget ==
+                   saved_mute_action(false, false, false, 0, 0, 60000));
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_signalk_states);
@@ -342,5 +371,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_split_speech_short);
   RUN_TEST(test_split_speech_at_sentences);
   RUN_TEST(test_split_speech_keeps_characters_whole);
+  RUN_TEST(test_saved_mute);
   return UNITY_END();
 }

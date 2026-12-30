@@ -63,6 +63,7 @@ Both input adapters translate their protocol into the same record, keyed by a so
 | `remote_acknowledged` | Acknowledged elsewhere on the network |
 | `acknowledged`, `snoozed`, `snoozed_at_ms`, `snooze_ms` | Local operator actions, and the mute time of this alarm |
 | `spoken`, `spoken_at_ms`, `raised_at_ms` | Speech history, used by the scheduler |
+| `plain` | The message without its calculations: what is spoken and translated |
 | `translated`, `translation` | What to speak instead of the message, once the language model has answered |
 | `rejection`, `announced` | Why its answer was rejected, and the latest announcement, both only for the web application |
 | `method`, `method_before_snooze`, `silenced_on_server` | Signal K only: the indication method, kept so that a snooze can be undone |
@@ -82,7 +83,7 @@ stateDiagram-v2
   Snoozed --> Acknowledged : Acknowledge button
   Acknowledged --> Pending : severity or message changed
   Snoozed --> Pending : severity or message changed
-  Pending --> Pending : severity or message changed<br/>(announced afresh)
+  Pending --> Pending : severity or plain message changed<br/>(announced afresh)
   Pending --> [*] : cleared by source
   Acknowledged --> [*] : cleared by source
   Snoozed --> [*] : cleared by source
@@ -190,6 +191,8 @@ A long alarm is spoken in pieces of at most 160 bytes, like the [messages](#mess
 The order has two intended properties. Within a severity class it is a round-robin, so no alarm of that class is starved. Across classes it is a strict priority, so a persistent emergency *does* pre-empt lower classes indefinitely — the desired behaviour for an annunciator, where a lesser alarm must not interrupt the announcement of a greater one. All time comparisons use unsigned modular arithmetic on `millis()`, so the scheduler remains correct across the counter's wrap after 49.7 days of uptime, a realistic duration on a cruising vessel.
 
 ### Translation
+
+`llm_plain()` first takes [calculations](translation#calculations-are-not-read-out) out of the message, when the alarm is raised. The result, `plain`, is what is spoken without a translation, what the language model gets, and what decides whether a changed message is announced anew.
 
 With a [language model](translation) set up, `process_translations()` runs before the scheduler. It hands the most severe untranslated alarm to the translation task, one at a time, and keeps the last 32 results for alarms that come back. The scheduler holds an alarm that has never been spoken back until its translation is there, but for no longer than the configured time since it was raised; the time does not start again if the message changes meanwhile. After that, and whenever the server is known to be out of reach, the original is spoken. A translation that arrives later marks the alarm as not spoken, so that it is heard at once.
 
@@ -318,7 +321,7 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 ## 12. Limitations and future work
 
 - **No acknowledgement on NMEA 2000.** The device is listen-only; transmitting PGN 126984 *Alert Response* would let the buttons act on bus-level equipment, at the price of claiming an address and certifying behaviour on the bus.
-- **A snooze does not survive a restart.** If the device restarts while a Signal K alarm is snoozed or muted from the web application, the notification stays silenced on the server until its source changes it.
+- **A restart ends a snooze.** The device keeps the mutes that silenced a notification on the server in its flash memory. After a restart it does not know how long it was off, so it gives the notification its sound back as soon as it is connected, and the alarm is spoken again. It tries three times, in case the source itself has withdrawn the sound meanwhile.
 - **No delivery confirmation for audio.** A passive amplifier cannot report a broken speaker. A current-sense resistor or a microphone loop-back would close this gap on a future board revision.
 - **Translations can be wrong.** The checks on the answers of the [language model](translation) cover numbers, sides and safety terms, not the meaning of the whole sentence. A message whose value changes faster than the model answers is spoken in the original.
 - **No standardised alert management.** The behaviour is inspired by, but not certified against, bridge alert management practice (IEC 62923). It is an aid to the watchkeeper, not a substitute for type-approved alarm systems.

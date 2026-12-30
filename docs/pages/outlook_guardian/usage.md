@@ -40,6 +40,8 @@ notifications.mob = 30, notifications.navigation.anchor = 60, notifications.elec
 
 A change applies from the next time an alarm is muted. The snooze time in minutes set in an earlier version of the firmware is kept.
 
+If the device restarts while an alarm is muted, the mute ends and the alarm is spoken again.
+
 ### When changes apply
 
 Changes apply to the next spoken message; no restart is needed. The welcome message is heard at the next start.

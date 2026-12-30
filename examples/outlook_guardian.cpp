@@ -462,6 +462,7 @@ class TranslationConfig : public FileSystemSaveable {
                           : String(kHiddenKey);
     root["parameters"] = settings_.parameters;
     root["max_wait"] = max_wait_s_;
+    root["keep_loaded"] = keep_loaded_.load();
     return true;
   }
 
@@ -484,6 +485,7 @@ class TranslationConfig : public FileSystemSaveable {
     settings_.parameters = config["parameters"] | settings_.parameters;
     settings_.parameters.trim();
     max_wait_s_ = constrain(config["max_wait"] | max_wait_s_, 0, 30);
+    keep_loaded_ = config["keep_loaded"] | keep_loaded_.load();
     version_++;
     return true;
   }
@@ -501,6 +503,7 @@ class TranslationConfig : public FileSystemSaveable {
     return settings_;
   }
   uint32_t max_wait_ms() const { return max_wait_s_ * 1000UL; }
+  bool keep_loaded() const { return keep_loaded_; }
   // Changes whenever the settings do.
   uint32_t version() const { return version_; }
 
@@ -510,6 +513,8 @@ class TranslationConfig : public FileSystemSaveable {
   mutable std::recursive_mutex mutex_;
   Settings settings_{"", "", "", "{\"temperature\":0}"};
   int max_wait_s_ = 5;
+  // Off by default: a server on the internet may charge for every request.
+  std::atomic<bool> keep_loaded_{false};
   bool saving_ = false;
   std::atomic<uint32_t> version_{1};
 };
@@ -520,7 +525,8 @@ const String ConfigSchema(const TranslationConfig& obj) {
          R"###(,"model":{"title":"Model (e.g. translategemma:4b)","type":"string"})###"
          R"###(,"api_key":{"title":"API key (if the server needs one; enter it again when you change the server)","type":"string"})###"
          R"###(,"parameters":{"title":"Additional request parameters (JSON)","type":"string"})###"
-         R"###(,"max_wait":{"title":"Speak the original if the translation takes longer than (s, 0-30)","type":"integer"}}})###";
+         R"###(,"max_wait":{"title":"Speak the original if the translation takes longer than (s, 0-30)","type":"integer"})###"
+         R"###(,"keep_loaded":{"title":"Keep the model loaded (a short request every 4 minutes; for a server on board)","type":"boolean"}}})###";
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -638,6 +644,8 @@ bool signalk_connected() {
 struct TranslationJob {
   // Which settings it was made with
   uint32_t settings_id = 0;
+  // Only keeps the model loaded: the answer does not matter
+  bool wake_only = false;
   std::string notification;
   std::string language;
   std::string url;
@@ -655,6 +663,8 @@ struct TranslationJob {
 constexpr int kTranslationTimeoutMs = 30000;
 // Pause after a failed request
 constexpr uint32_t kTranslationRetryMs = 60000;
+// Ollama unloads a model that has not been used for five minutes.
+constexpr uint32_t kModelWakeIntervalMs = 4 * 60 * 1000;
 // Includes the reasoning of the models that send it along.
 constexpr size_t kMaxTranslationResponseBytes = 65536;
 constexpr size_t kMaxTranslatedBytes = 1000;
@@ -745,6 +755,7 @@ struct Translation {
   bool checked = false;     // The server has answered with these settings
   bool failed = false;      // The last request has failed...
   uint32_t failed_at_ms = 0;  // ...at this time
+  uint32_t requested_at_ms = 0;  // The latest request
   uint32_t config_version = 0;
   uint32_t settings_id = 0;
   String language;
@@ -787,10 +798,12 @@ void translation_failed(const std::string& error) {
   translation_status->set(String("Failed: ") + error.c_str());
 }
 
-// Ask for the translation of a notification. Call only if not busy.
+// Ask for the translation of a notification, or, if it is empty, only make
+// the server keep the model loaded. Call only if not busy.
 void start_translation(const String& notification) {
   auto job = std::make_unique<TranslationJob>();
   job->settings_id = translation.settings_id;
+  job->wake_only = notification.length() == 0;
   job->notification = notification.c_str();
   job->language = translation.language.c_str();
   job->url = translation.url;
@@ -798,11 +811,14 @@ void start_translation(const String& notification) {
   job->body = outlook_guardian::llm_request(
       translation.settings.model.c_str(),
       translation.settings.parameters.c_str(),
-      outlook_guardian::llm_prompt(job->notification, job->language));
+      job->wake_only
+          ? "Reply with OK."
+          : outlook_guardian::llm_prompt(job->notification, job->language));
   if (job->body.empty()) {
     translation_failed("the additional parameters are not a JSON object");
     return;
   }
+  translation.requested_at_ms = millis();
   TranslationJob* pointer = job.get();
   if (xQueueSend(translation_jobs, &pointer, 0) == pdTRUE) {
     job.release();  // The task has it now
@@ -810,7 +826,7 @@ void start_translation(const String& notification) {
   }
 }
 
-void finish_translation(const TranslationJob& job) {
+void finish_translation(TranslationJob& job) {
   translation.busy = false;
   if (job.settings_id != translation.settings_id) {
     return;  // The settings have changed meanwhile
@@ -819,9 +835,20 @@ void finish_translation(const TranslationJob& job) {
     translation_failed(job.error);
     return;
   }
+  const bool recovered = translation.failed;
   translation.failed = false;
+  if (job.wake_only) {
+    ESP_LOGD(__FILENAME__, "Model kept loaded, answered in %u ms",
+             static_cast<unsigned>(job.duration_ms));
+    if (recovered) {
+      translation_status->set("Working");
+    }
+    return;
+  }
   translation.checked = true;
   const String notification = job.notification.c_str();
+  job.sentence = outlook_guardian::llm_complete(job.notification, job.sentence,
+                                                job.language);
   std::string reason;
   if (outlook_guardian::llm_accepts(job.notification, job.sentence,
                                     job.language, reason)) {
@@ -910,6 +937,8 @@ struct Alarm {
   bool from_signalk = false;
   Severity severity = Severity::kNone;
   String message;
+  // The message as it is spoken and translated: without its calculations
+  String plain;
   // Whether the source wants the alarm to sound.
   bool audible = true;
   bool remote_acknowledged = false;
@@ -938,7 +967,7 @@ struct Alarm {
   // The latest announcement of the current message
   SpokenText announced;
 
-  const String& speech() const { return translated ? translation : message; }
+  const String& speech() const { return translated ? translation : plain; }
   bool is_acknowledged() const { return acknowledged || remote_acknowledged; }
   bool is_pending() const { return !is_acknowledged() && !snoozed; }
 };
@@ -964,6 +993,92 @@ std::map<String, Alarm> snoozed_offline;
 
 void put_notification_method(const String& path, const String& method);
 
+constexpr char kDefaultMethod[] = "[\"visual\",\"sound\"]";
+
+// The mutes that have taken the sound from a notification on the server, with
+// the `method` to give back. They are kept in the flash memory: a restart in
+// the middle of a mute would otherwise leave the alarm silent for good.
+class SavedMutes : public FileSystemSaveable {
+ public:
+  struct Mute {
+    String method;
+    int attempts = 0;  // To restore it
+    uint32_t attempted_at_ms = 0;
+  };
+
+  SavedMutes(const String& config_path) : FileSystemSaveable(config_path) {
+    load();
+  }
+
+  bool to_json(JsonObject& root) override {
+    JsonObject saved = root["mutes"].to<JsonObject>();
+    for (const auto& [path, mute] : mutes_) {
+      saved[path] = mute.method;
+    }
+    return true;
+  }
+
+  bool from_json(const JsonObject& config) override {
+    for (JsonPair saved : config["mutes"].as<JsonObject>()) {
+      mutes_[saved.key().c_str()].method = saved.value() | kDefaultMethod;
+    }
+    return true;
+  }
+
+  void remember(const String& path, const String& method) {
+    if (mutes_.size() < 2 * kMaxAlarms || mutes_.count(path) > 0) {
+      mutes_[path] = {method.length() > 0 ? method : String(kDefaultMethod)};
+      changed_ = true;
+    }
+  }
+
+  // Restore the sound of the notifications whose mute is over. Call in every
+  // round of the event loop.
+  void process() {
+    const uint32_t now = millis();
+    if (!signalk_connected()) {
+      connected_ = false;
+    } else if (!connected_) {
+      connected_ = true;
+      connected_at_ms_ = now;
+    }
+    for (auto it = mutes_.begin(); connected_ && it != mutes_.end();) {
+      const String& path = it->first;
+      Mute& mute = it->second;
+      const auto found = alarms.find(path);
+      const bool raised = found != alarms.end();
+      using Action = outlook_guardian::SavedMuteAction;
+      const Action action = outlook_guardian::saved_mute_action(
+          raised, raised && found->second.snoozed,
+          raised && (found->second.audible || found->second.is_acknowledged()),
+          mute.attempts, now - mute.attempted_at_ms, now - connected_at_ms_);
+      if (action == Action::kForget) {
+        it = mutes_.erase(it);
+        changed_ = true;
+        continue;
+      }
+      if (action == Action::kRestore) {
+        ESP_LOGI(__FILENAME__, "Restoring the sound of %s", path.c_str());
+        mute.attempts++;
+        mute.attempted_at_ms = now;
+        put_notification_method(path, mute.method);
+      }
+      ++it;
+    }
+    if (changed_) {
+      changed_ = false;
+      save();
+    }
+  }
+
+ protected:
+  std::map<String, Mute> mutes_;
+  bool changed_ = false;
+  bool connected_ = false;
+  uint32_t connected_at_ms_ = 0;
+};
+std::shared_ptr<SavedMutes> saved_mutes;
+
 // Undo what a snooze did to the notification on the server, unless another
 // device has acknowledged it meanwhile.
 void restore_notification_method(const String& path, const Alarm& alarm,
@@ -971,7 +1086,7 @@ void restore_notification_method(const String& path, const Alarm& alarm,
   if (alarm.snoozed && alarm.silenced_on_server && !remote_acknowledged) {
     put_notification_method(path, alarm.method_before_snooze.length() > 0
                                       ? alarm.method_before_snooze
-                                      : "[\"visual\",\"sound\"]");
+                                      : kDefaultMethod);
   }
 }
 
@@ -1014,7 +1129,19 @@ void raise_alarm(const String& key, bool from_signalk, Severity severity,
     }
   }
   Alarm& alarm = it->second;
-  if (alarm.severity != severity || alarm.message != message) {
+  bool changed = alarm.severity != severity;
+  if (alarm.message != message) {
+    alarm.message = message;
+    const String plain = outlook_guardian::llm_plain(message.c_str()).c_str();
+    // If only the calculation has changed, there is nothing new to say, and
+    // an answer to the alarm still holds.
+    changed = changed || alarm.plain != plain;
+    alarm.plain = plain;
+    if (!changed && latest_notification.key == key) {
+      latest_notification.message = message;
+    }
+  }
+  if (changed) {
     // New or changed: announce it again, whatever was done about it before.
     ESP_LOGI(__FILENAME__, "Alarm %s%s: %s", key.c_str(),
              remote_acknowledged ? " (acknowledged)"
@@ -1039,7 +1166,6 @@ void raise_alarm(const String& key, bool from_signalk, Severity severity,
   }
   alarm.from_signalk = from_signalk;
   alarm.severity = severity;
-  alarm.message = message;
   alarm.audible = audible;
   alarm.remote_acknowledged = remote_acknowledged;
   alarm.method = method;
@@ -1106,6 +1232,7 @@ uint32_t mute_alarm(const String& key, Alarm& alarm) {
   alarm.silenced_on_server = alarm.from_signalk && alarm.audible;
   if (alarm.silenced_on_server) {
     alarm.method_before_snooze = alarm.method;
+    saved_mutes->remember(key, alarm.method);
     put_notification_method(key, "[\"visual\"]");
   }
   return seconds;
@@ -1141,16 +1268,16 @@ void process_translations() {
   const Alarm* next = nullptr;
   for (auto& [key, alarm] : alarms) {
     if (alarm.translated || !alarm.is_pending() || !alarm.audible ||
-        alarm.message.length() == 0 ||
-        alarm.message.length() > kMaxTranslatedBytes) {
+        alarm.plain.length() == 0 ||
+        alarm.plain.length() > kMaxTranslatedBytes) {
       continue;
     }
-    const KnownTranslation* known = known_translation(alarm.message);
+    const KnownTranslation* known = known_translation(alarm.plain);
     if (known != nullptr) {
       alarm.translation = known->sentence;
       alarm.rejection = known->rejection;
       alarm.translated = true;
-      if (alarm.translation != alarm.message) {
+      if (alarm.translation != alarm.plain) {
         // Too late for the first time: do not wait for the repetition.
         alarm.spoken = false;
       }
@@ -1162,11 +1289,15 @@ void process_translations() {
     return;
   }
   if (next != nullptr) {
-    start_translation(next->message);
+    start_translation(next->plain);
   } else if (!translation.checked) {
     // Try new settings right away, rather than with the first alarm. This
     // also makes a local server load the model.
     start_translation("Low oil pressure");
+  } else if (outlook_guardian::llm_wakes_model(
+                 translation_config->keep_loaded(), translation.failed,
+                 translation.requested_at_ms, kModelWakeIntervalMs, millis())) {
+    start_translation("");
   }
 }
 
@@ -1203,7 +1334,7 @@ bool continue_alarm(const Alarm* next, uint32_t now) {
 // Keep what is about to be spoken of an alarm, to show it.
 void record_announcement(const String& key, Alarm& alarm) {
   const char* outcome = outlook_guardian::llm_outcome(
-      translation.configured, alarm.message.length() > kMaxTranslatedBytes,
+      translation.configured, alarm.plain.length() > kMaxTranslatedBytes,
       alarm.translated, alarm.rejection.length() == 0,
       translation.failed || !translation_available());
   alarm.announced = {alarm.speech(), config->language(), outcome,
@@ -1238,7 +1369,7 @@ void process_alarms() {
         !outlook_guardian::speech_due(alarm.spoken, alarm.spoken_at_ms,
                                       repeat_interval_ms, now) ||
         outlook_guardian::llm_holds_back(
-            can_translate && alarm.message.length() <= kMaxTranslatedBytes,
+            can_translate && alarm.plain.length() <= kMaxTranslatedBytes,
             alarm.translated, alarm.spoken, alarm.raised_at_ms,
             translation_config->max_wait_ms(), now)) {
       continue;
@@ -2491,6 +2622,8 @@ void setup() {
           "connected.")
       ->set_requires_restart(true);
 
+  saved_mutes = std::make_shared<SavedMutes>("/Outlook Guardian/Mutes");
+
   setup_translation();
 
   amplifier = std::make_shared<MAX98357A>(
@@ -2543,6 +2676,7 @@ void setup() {
     process_translations();
     process_alarms();
     process_messages();
+    saved_mutes->process();
     process_setup_guide();
     check_access_point_fallback();
     update_display();

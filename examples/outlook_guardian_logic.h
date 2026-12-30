@@ -41,6 +41,42 @@ inline Severity signalk_state_severity(const std::string& state) {
   return Severity::kNone;
 }
 
+// What to do about a mute that has taken the sound from a notification on the
+// server, and so has to give it back.
+enum class SavedMuteAction { kWait, kRestore, kForget };
+
+// How long after connecting a notification that has not come is taken as
+// cleared, how long the server has to answer, and how often to try: the source
+// may have withdrawn the sound itself meanwhile, and has the last word.
+constexpr uint32_t kSavedMuteAbsentMs = 60000;
+constexpr uint32_t kSavedMuteRetryMs = 5000;
+constexpr int kSavedMuteAttempts = 3;
+
+// `raised` tells whether the notification is there, `snoozed` whether its mute
+// time still runs, which it does not after a restart, and `settled` whether it
+// has its sound back or was acknowledged. Not to be called while the server is
+// not connected.
+inline SavedMuteAction saved_mute_action(bool raised, bool snoozed,
+                                         bool settled, int attempts,
+                                         uint32_t since_attempt_ms,
+                                         uint32_t connected_ms) {
+  if (!raised) {
+    return connected_ms >= kSavedMuteAbsentMs ? SavedMuteAction::kForget
+                                              : SavedMuteAction::kWait;
+  }
+  if (snoozed) {
+    return SavedMuteAction::kWait;
+  }
+  if (settled) {
+    return SavedMuteAction::kForget;
+  }
+  if (attempts > 0 && since_attempt_ms < kSavedMuteRetryMs) {
+    return SavedMuteAction::kWait;
+  }
+  return attempts < kSavedMuteAttempts ? SavedMuteAction::kRestore
+                                       : SavedMuteAction::kForget;
+}
+
 // The path of a notification in words, to announce one that has no message:
 // "notifications.propulsion.port.oilPressure" is "propulsion port oil
 // pressure".

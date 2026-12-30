@@ -130,6 +130,123 @@ inline std::set<std::string> llm_numbers(const std::string& text) {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// Plain speech
+
+// Take a statistic, such as "σ = 0.27 m" or "P = > 99 %", off the start of
+// `text`. Returns false, and leaves the text alone, if there is none.
+// `probability` is set if it was one: "over 99%".
+inline bool llm_take_statistic(std::string& text, std::string& probability) {
+  size_t at = text.find_first_not_of(' ');
+  if (at == std::string::npos) {
+    return false;
+  }
+  const auto skip = [&](const char* token) {
+    const std::string wanted = token;
+    if (text.compare(at, wanted.size(), wanted) != 0) {
+      return false;
+    }
+    at += wanted.size();
+    return true;
+  };
+  const auto skip_blanks = [&]() {
+    while (skip(" ")) {
+    }
+  };
+  const bool is_probability = skip("P");
+  if (!is_probability && !skip("\u03bc") && !skip("\u00b5") &&
+      !skip("\u03c3")) {
+    return false;
+  }
+  skip_blanks();
+  if (!skip("=")) {
+    return false;
+  }
+  skip_blanks();
+  const bool over = skip(">") || skip("\u2265");
+  const bool under = !over && (skip("<") || skip("\u2264"));
+  skip_blanks();
+  if (!skip("-") && !skip("\u2212")) {
+    skip("+");
+  }
+  skip_blanks();
+  const size_t number = at;
+  while (at < text.size() &&
+         (llm_is_digit(text[at]) ||
+          ((text[at] == '.' || text[at] == ',') && at > number &&
+           at + 1 < text.size() && llm_is_digit(text[at + 1])))) {
+    at++;
+  }
+  if (at == number) {
+    return false;
+  }
+  const std::string value = text.substr(number, at - number);
+  const size_t after_number = at;
+  skip_blanks();
+  const bool percent = skip("%");
+  if (is_probability && !percent) {
+    return false;
+  }
+  if (!percent) {
+    // The unit, if there is one
+    size_t end = at;
+    while (end < text.size() && llm_is_letter(text[end])) {
+      end++;
+    }
+    at = llm_contains("m|cm|km|ft|nm|kn", text.substr(at, end - at)) &&
+                 end > at
+             ? end
+             : after_number;
+  }
+  if (is_probability) {
+    probability = (over ? "over " : under ? "under " : "") + value + "%";
+  }
+  text.erase(0, at);
+  return true;
+}
+
+// What to say of a notification that shows how it was worked out. In
+//   shoal ahead: charted 2 m + 1 m tide − draft 1.9 m → μ = 1.1 m, σ = 0.3 m,
+//   P = 24 %
+// nobody can follow the sum by ear, so only "shoal ahead, probability 24%" is
+// spoken. The display and the web application show all of it. Any other text
+// is returned unchanged, and so is whatever follows the statistics.
+inline std::string llm_plain(const std::string& text) {
+  const std::string arrow = "\u2192";
+  const size_t result = text.find(arrow);
+  if (result == std::string::npos) {
+    return text;
+  }
+  // The sum starts after the last colon before the result.
+  const size_t colon = text.rfind(": ", result);
+  if (colon == std::string::npos || llm_trim(text.substr(0, colon)).empty()) {
+    return text;
+  }
+  const std::string sum = text.substr(colon + 2, result - colon - 2);
+  if (llm_numbers(sum).empty() || (sum.find(" + ") == std::string::npos &&
+                                   sum.find(" - ") == std::string::npos &&
+                                   sum.find(" \u2212 ") == std::string::npos)) {
+    return text;
+  }
+  std::string rest = text.substr(result + arrow.size());
+  std::string probability;
+  if (!llm_take_statistic(rest, probability)) {
+    return text;
+  }
+  while (!rest.empty() && (rest[0] == ',' || rest[0] == ';')) {
+    std::string next = rest.substr(1);
+    if (!llm_take_statistic(next, probability)) {
+      break;
+    }
+    rest = next;
+  }
+  std::string plain = llm_trim(text.substr(0, colon));
+  if (!probability.empty()) {
+    plain += ", probability " + probability;
+  }
+  return llm_trim(plain + rest);
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // Request
 
 // The address of the chat completions of the server. `base` is what the user
@@ -189,6 +306,9 @@ inline std::string llm_expand(const std::string& text) {
       {"C", "degrees Celsius", Abbreviation::kUnit},
       {"V", "volts", Abbreviation::kUnit},
       {"nm", "nautical miles", Abbreviation::kUnit},
+      {"NM", "nautical miles", Abbreviation::kUnit},
+      {"s", "seconds", Abbreviation::kUnit},
+      {"min", "minutes", Abbreviation::kUnit},
       {"kn", "knots", Abbreviation::kUnit},
       {"kts", "knots", Abbreviation::kUnit},
   };
@@ -283,6 +403,20 @@ inline const std::vector<LlmTerm>& llm_glossary() {
        {"the anchor is dragging", "l'ancora sta arando", "der Anker slippt",
         "el ancla está garreando", "l'ancre dérape"},
        {}},
+      // Told nothing, translategemma makes it "presenza di fondale", which only
+      // says that there is a bottom.
+      {"shoal|shoals",
+       {"shoal", "secca", "Untiefe", "bajo fondo", "haut-fond"},
+       {"shoal|shallow", "bassofond|bassi fond|basso fond|secca|secche",
+        "untief|flach", "bajo|bajío", "haut-fond|hauts-fonds|hauts fonds|"
+        "haut fond"}},
+      // Next to a distance, a time becomes one too: "30 metri".
+      {"seconds",
+       {"seconds", "secondi", "Sekunden", "segundos", "secondes"},
+       {"second", "second", "sekunde", "segundo", "seconde"}},
+      {"minutes",
+       {"minutes", "minuti", "Minuten", "minutos", "minutes"},
+       {"minute", "minut", "minute", "minuto", "minute"}},
       {"bilge", {"bilge", "sentina", "Bilge", "sentina", "cale"}, {}},
       {"bilge pump",
        {"bilge pump", "pompa di sentina", "Bilgepumpe", "bomba de achique",
@@ -305,13 +439,67 @@ inline const std::vector<LlmTerm>& llm_glossary() {
   return kGlossary;
 }
 
+// Take the probability that llm_plain() has written out of the text. Small
+// models leave it out, or make "over 99%" just 99%, so they do not get to see
+// it. Returns it as a sentence in the language, or an empty string.
+inline std::string llm_take_probability(std::string& text,
+                                        const std::string& language) {
+  // By LlmLanguage: exactly, over, under
+  static const char* const kWords[][3] = {
+      {"Probability ", "Probability over ", "Probability under "},
+      {"Probabilità del ", "Probabilità superiore al ",
+       "Probabilità inferiore al "},
+      {"Wahrscheinlichkeit ", "Wahrscheinlichkeit über ",
+       "Wahrscheinlichkeit unter "},
+      {"Probabilidad del ", "Probabilidad superior al ",
+       "Probabilidad inferior al "},
+      {"Probabilité de ", "Probabilité supérieure à ",
+       "Probabilité inférieure à "},
+  };
+  const std::string intro = ", probability ";
+  const size_t start = text.find(intro);
+  if (start == std::string::npos) {
+    return "";
+  }
+  size_t at = start + intro.size();
+  size_t form = 0;
+  if (text.compare(at, 5, "over ") == 0) {
+    form = 1;
+    at += 5;
+  } else if (text.compare(at, 6, "under ") == 0) {
+    form = 2;
+    at += 6;
+  }
+  const size_t end = text.find_first_not_of("0123456789.,", at);
+  if (end == at || end == std::string::npos || text[end] != '%') {
+    return "";
+  }
+  const std::string value = text.substr(at, end + 1 - at);
+  text.erase(start, end + 1 - start);
+  return kWords[static_cast<size_t>(llm_language(language))][form] + value +
+         ".";
+}
+
+// The answer of the model, with the probability that it was not shown.
+inline std::string llm_complete(std::string notification, std::string answer,
+                                const std::string& language) {
+  const std::string probability = llm_take_probability(notification, language);
+  if (probability.empty() || answer.empty()) {
+    return answer;
+  }
+  const char last = answer.back();
+  return answer + (last == '.' || last == '!' ? " " : ". ") + probability;
+}
+
 // What to ask the model. A single user message: some models, such as Gemma,
 // have no system message.
 inline std::string llm_prompt(const std::string& notification,
                               const std::string& language) {
   const std::string name = llm_language_name(language);
   const size_t column = static_cast<size_t>(llm_language(language));
-  const std::string text = llm_expand(notification);
+  std::string shown = notification;
+  llm_take_probability(shown, language);
+  const std::string text = llm_expand(shown);
   const std::string lower = llm_lower(text);
   std::string prompt =
       "You are the voice of the alarm system of a boat. Rewrite the "
@@ -553,6 +741,15 @@ inline bool llm_holds_back(bool available, bool translated, bool spoken,
                            uint32_t now_ms) {
   return available && !translated && !spoken &&
          now_ms - raised_at_ms < max_wait_ms;
+}
+
+// Whether to send a request with no alarm in it, only to keep a local server
+// from unloading the model. After a failed one the next is due as soon as
+// requests are allowed again, to notice that the server is back.
+inline bool llm_wakes_model(bool enabled, bool failed,
+                            uint32_t requested_at_ms, uint32_t interval_ms,
+                            uint32_t now_ms) {
+  return enabled && (failed || now_ms - requested_at_ms >= interval_ms);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

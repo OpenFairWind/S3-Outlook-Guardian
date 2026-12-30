@@ -17,6 +17,18 @@ The voice of the device pronounces a text in its language, but does not translat
 
 A notification that is already in the language of the voice is only reworded. The translation is optional and off until you set it up.
 
+### Calculations are not read out
+
+Some programs show in the notification how they have worked it out. Nobody can follow that by ear, so the device only says what is wrong and how likely it is, with or without a language model:
+
+| Notification | Spoken with `en-US` |
+|--------------|---------------------|
+| `shoal under the vessel: charted -0.5 m (±0.25 m) + 1.89 m water level (signalk-tide) − draft 1.9 m − wave 0 m − margin 0.3 m → μ = −0.81 m, σ = 0.27 m, P = > 99 %` | "shoal under the vessel, probability over 99%" |
+
+The language model translates the rest of the sentence; the device adds the probability to its answer in the language of the voice, because small models leave it out.
+
+This applies to a sum after a colon that ends in `→` and one of the statistics `μ`, `σ` and `P`. The whole text is on the display and in the web application. If only the calculation changes, the alarm is not announced anew, and stays acknowledged or muted.
+
 ## Choose a model
 
 Any server with an API compatible with the chat completions of OpenAI will do. Examples:
@@ -44,7 +56,7 @@ The prompt was tuned with `translategemma:4b` on Ollama, which answers in about 
 2. Ollama only answers programs on the same computer by default. Let it answer the device: in the settings of the Ollama app, turn on *Expose Ollama to the network*, or start the server with `OLLAMA_HOST=0.0.0.0`. Ollama has no password, so everyone on the boat's network can then use it.
 3. Give the computer a fixed address in the router, and make sure that it does not go to sleep.
 
-Ollama unloads a model that has not been used for five minutes, and the next alarm has to wait until it is loaded again. Set `OLLAMA_KEEP_ALIVE=-1` in the environment of the server to keep it loaded.
+Ollama unloads a model that has not been used for five minutes, and the next alarm has to wait until it is loaded again. That can take longer than an alarm waits for its translation, so the original is then spoken first. Turn on *Keep the model loaded* on the device, or set `OLLAMA_KEEP_ALIVE=-1` in the environment of the server, which applies to all its models.
 
 ## Set up the device
 
@@ -57,6 +69,7 @@ Open the **Translation** card on the **Configuration** page of the device's web 
 | API key | *(empty)* | Sent as a bearer token. It is shown as `********` once saved, and forgotten when the server address changes. Use `https://` if you set a key: with `http://` it can be read on the network. |
 | Additional request parameters | `{"temperature":0}` | A JSON object added to every request. Empty it if the model refuses `temperature`. With some models and servers, `"reasoning_effort":"none"` turns the reasoning off. |
 | Speak the original if the translation takes longer than | 5 | In seconds, from 0 to 30. With 0 the original is spoken at once and the translation follows. |
+| Keep the model loaded | Off | Sends a very short request after every 4 minutes without one, so that a server on board does not unload the model. Leave it off for a server on the internet, which may charge for it. |
 
 The language is that of the voice, under **Speech and alarms**.
 
@@ -79,7 +92,8 @@ Language models make mistakes. While this was developed, `translategemma:4b` tur
 
 - a number is missing, changed or added,
 - port or starboard is missing, swapped or added,
-- a safety term is missing: man overboard, abandon ship, fire, collision or anchor,
+- a safety term is missing: man overboard, abandon ship, fire, collision, anchor or shoal,
+- a time given in seconds or minutes has lost its unit,
 - there are letters the voice cannot read, or far too many words.
 
 **These checks do not catch every mistake.** Two that passed them: "oil pressure", without a value, became "low oil pressure", and "11.4 volts, limit 12 volts" was said to exceed the limit. The display always shows the original message, so check it there. Try the alarms that matter on your boat before you rely on their translation, and leave the translation off if the crew understands the original.
