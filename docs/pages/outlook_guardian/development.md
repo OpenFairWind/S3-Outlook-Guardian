@@ -18,6 +18,8 @@ These notes are for maintainers who change or extend the firmware. They compleme
 | `test/native/test_outlook_guardian/` | Host unit tests of that logic |
 | `examples/outlook_guardian_setup_guide.h` | The voice-guided setup: which step to speak and when, and its sentences in every language |
 | `test/native/test_outlook_guardian_setup_guide/` | Host unit tests of the guide |
+| `examples/outlook_guardian_llm.h` | The translation with a language model: the prompt, the glossary, the request and the checks on the answer |
+| `test/native/test_outlook_guardian_llm/` | Host unit tests of the translation |
 | `examples/outlook_guardian_16MB.csv` | Flash partition table |
 | `src/sensesp/system/pico_tts.h` | `PicoTTS`: queued text-to-speech output |
 | `src/sensesp/system/max98357a.h` | `MAX98357A`: I2S amplifier driver |
@@ -34,6 +36,7 @@ These notes are for maintainers who change or extend the firmware. They compleme
 - `handle_sk_notification()` turns a Signal K notification into an alarm.
 - `handle_n2k_message()` collects the NMEA 2000 alert messages, and `raise_n2k_alarms()` turns them into alarms once their sentence can be composed.
 - `process_alarms()` runs ten times a second. It wakes up snoozed alarms, picks the next alarm to speak and updates the LED. `continue_alarm()` speaks a long alarm one piece at a time.
+- `process_translations()` gets the alarms translated by the language model set in `TranslationConfig`. `translation_task()` makes the requests, so that a slow server does not hold up the event loop.
 - `acknowledge_alarms()` and `snooze_alarms()` are called by the buttons.
 - `update_display()` draws the network and stream status and `latest_notification` on the SSD1306 display, if one answers on the I2C bus. It sends a frame only when the picture has changed. Without a display it does nothing but look for one every ten seconds.
 - `outlook_guardian_logic.h` contains the decisions that need no hardware: the mapping of Signal K states and NMEA 2000 alert types to severities, glob matching of notification paths, the NMEA 2000 alert identity, the speech ordering and repetition rules, UTF-8 to CP437 conversion and word wrapping for the display.
@@ -41,7 +44,7 @@ These notes are for maintainers who change or extend the firmware. They compleme
 - `SourcesConfig` holds the Signal K paths and the NMEA 2000 alert types and categories to announce. `setup()` creates one `NotificationListener` per path, which is why a change needs a restart.
 - `check_alarm_source()` switches between Signal K and NMEA 2000 as the server connection comes and goes.
 
-Everything runs on the SensESP event loop. The speech synthesis runs in its own task inside `PicoTTS`.
+Everything runs on the SensESP event loop, except the speech synthesis, in its own task inside `PicoTTS`, and the requests to the language model.
 
 ```mermaid
 flowchart TB
@@ -53,7 +56,7 @@ flowchart TB
   setup --> btn["Debounced buttons"]
   lst -- parse_value --> hsk["handle_sk_notification()"] --> ra["raise_alarm()"]
   n2k -- "ParseMessages, 1 ms" --> hn["handle_n2k_message()"] --> corr[("n2k_alerts")]
-  loop100["every 100 ms"] --> cas["check_alarm_source()"] --> rn["raise_n2k_alarms()"] --> pa["process_alarms()"] --> pm["process_messages()"] --> apf["check_access_point_fallback()"] --> ud["update_display()"] --> ps["publish_status()"]
+  loop100["every 100 ms"] --> cas["check_alarm_source()"] --> rn["raise_n2k_alarms()"] --> pt["process_translations()"] --> pa["process_alarms()"] --> pm["process_messages()"] --> apf["check_access_point_fallback()"] --> ud["update_display()"] --> ps["publish_status()"]
   corr --> rn --> ra
   ra --> tab[("alarms")]
   tab --> pa -- say --> tts["PicoTTS queue"]
@@ -112,6 +115,7 @@ The hardware-independent logic is tested on the development host:
 ```bash
 pio test -e native -f native/test_outlook_guardian
 pio test -e native -f native/test_outlook_guardian_setup_guide
+pio test -e native -f native/test_outlook_guardian_llm
 ```
 
 The suite covers the Signal K state mapping, glob matching including back-tracking, the NMEA 2000 severity, state and identity rules, CP437 conversion of accented and multi-byte characters, word wrapping at the display width, the speech ordering and repetition rules across the wrap of `millis()`, and the splitting of messages into pieces. To compile-check the whole application, build it:
@@ -187,6 +191,7 @@ git push origin outlook-guardian-v1.0.0
 | To add | Change |
 |--------|--------|
 | A language for the composed NMEA 2000 sentences | A row of `kPhrases` (the voice itself must be one PicoTTS supports) |
+| A term or abbreviation for the translation | A row of `llm_glossary()` or of `kAbbreviations` in `outlook_guardian_llm.h`, with a test |
 | A voice variant | A row of `kVoices` (name and pitch in percent) |
 | A setting | A member and its JSON key in `GuardianConfig::to_json()`/`from_json()`, and its schema in `ConfigSchema(const GuardianConfig&)` |
 | A field of the status | `fill_status()`, the `Device` schema in `openapi.json`, and `deviceCard()` in `app.js` |
@@ -194,4 +199,4 @@ git push origin outlook-guardian-v1.0.0
 
 ## Not verified
 
-The firmware has been built, flashed and seen to start on an ESP32-S3-DevKitC-1 N16R8, and its pure logic passes the host tests. The following have not yet been tested against real equipment: the audio output in each language and voice, the handling of live Signal K notifications including the button requests, the reception of NMEA 2000 alerts, the SSD1306 display, the closing of the fallback access point, the audio fault indication on the LED, and the status and spoken messages of the companion plugin. The plugin itself has been tested on Signal K server 2.38.2 with simulated devices.
+The firmware has been built, flashed and seen to start on an ESP32-S3-DevKitC-1 N16R8, and its pure logic passes the host tests. The following have not yet been tested against real equipment: the audio output in each language and voice, the handling of live Signal K notifications including the button requests, the reception of NMEA 2000 alerts, the SSD1306 display, the closing of the fallback access point, the audio fault indication on the LED, and the status and spoken messages of the companion plugin. The plugin itself has been tested on Signal K server 2.38.2 with simulated devices. The prompt, the request and the checks of the translation have been tried on the host with `translategemma:4b` and `qwen2.5:3b` on Ollama 0.40. On the board, an alarm from a live Signal K server has been translated by `translategemma:4b` and heard in Italian; servers with HTTPS or an API key have not been tried.

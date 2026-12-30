@@ -45,7 +45,7 @@ This fork adds a talking alarm annunciator to SensESP. Its documentation is in
 | Path | Contents |
 |------|----------|
 | `examples/outlook_guardian.cpp` | The ESP32-S3 firmware |
-| `examples/outlook_guardian_logic.h`, `examples/outlook_guardian_setup_guide.h` | Pure logic without Arduino types, tested on the host |
+| `examples/outlook_guardian_logic.h`, `examples/outlook_guardian_setup_guide.h`, `examples/outlook_guardian_llm.h` | Pure logic without Arduino types, tested on the host |
 | `signalk-plugin/` | Companion Signal K server plugin: HTTP API and web application |
 | `hardware/outlook_guardian/` | KiCad board design |
 
@@ -70,6 +70,9 @@ Rules that are easy to break:
 - **Alarms go first.** Anything else that speaks runs after `process_alarms()`, in
   pieces short enough (`kMaxMessagePieceBytes`) for an alarm to wait for one
   piece at most.
+- **An alarm never depends on the language model.** The original is spoken if the
+  translation is late, fails or is rejected by `llm_accepts()`. Requests run in
+  `translation_task()`, never on the event loop.
 - **4096 bytes** is the limit of a WebSocket message in either direction
   (`SENSESP_SK_WS_BUFFER_SIZE`). A larger one is lost.
 - **The plugin has no dependencies and no build step.** Keep it so. Routes that

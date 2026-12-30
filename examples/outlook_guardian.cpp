@@ -4,6 +4,8 @@
 #include <NMEA2000.h>
 #include <NMEA2000_esp32.h>
 #include <WiFi.h>
+#include <esp_crt_bundle.h>
+#include <esp_http_client.h>
 #include <esp_mac.h>
 #include <esp_wifi.h>
 #include <Wire.h>
@@ -25,12 +27,15 @@
 #include "sensesp/system/system_status_led.h"
 #include "sensesp/transforms/debounce.h"
 #include "sensesp/ui/config_item.h"
+#include "sensesp/ui/status_page_item.h"
 #include "sensesp_app.h"
 #include "sensesp_app_builder.h"
 
 // Pure, host-tested logic: glob matching, severity mapping, text layout and
 // the speech scheduling rules.
 #include "outlook_guardian_logic.h"
+// Pure, host-tested logic of the translation with a language model.
+#include "outlook_guardian_llm.h"
 // Pure, host-tested logic and sentences of the voice-guided setup.
 #include "outlook_guardian_setup_guide.h"
 
@@ -104,6 +109,13 @@ using outlook_guardian::Severity;
 //   notification received. The firmware works the same without it.
 // - The language, voice, volume, repeat interval, snooze time and welcome
 //   message are set in the web UI.
+// - If a language model is set up in the web UI, the alarms are translated into
+//   the language of the voice and reworded to be easier to understand before
+//   they are spoken. Any server with an OpenAI-compatible API will do, on
+//   board (Ollama, LM Studio, llama.cpp, ...) or on the internet. An alarm
+//   never depends on it: the original is spoken if the translation is late,
+//   fails, or does not match the original in its numbers, sides and safety
+//   terms.
 // - It publishes its status on Signal K and speaks the messages it receives
 //   there, each with its own language, voice, speed and volume. The companion
 //   plugin in signalk-plugin/ offers an API and a web application on top of
@@ -400,6 +412,94 @@ const String ConfigSchema(const SourcesConfig& obj) {
          R"###(,"n2k_technical":{"title":"NMEA 2000: technical alerts","type":"boolean"}}})###";
 }
 
+// The language model that translates the alarms. Off until both the server and
+// the model are set.
+class TranslationConfig : public FileSystemSaveable {
+ public:
+  struct Settings {
+    String server;
+    String model;
+    String api_key;
+    String parameters;
+  };
+
+  TranslationConfig(const String& config_path)
+      : FileSystemSaveable(config_path) {
+    load();
+  }
+
+  // The web interface gets a placeholder instead of the API key: only save()
+  // writes the key itself.
+  bool to_json(JsonObject& root) override {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    root["server"] = settings_.server;
+    root["model"] = settings_.model;
+    root["api_key"] = saving_ || settings_.api_key.length() == 0
+                          ? settings_.api_key
+                          : String(kHiddenKey);
+    root["parameters"] = settings_.parameters;
+    root["max_wait"] = max_wait_s_;
+    return true;
+  }
+
+  bool from_json(const JsonObject& config) override {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    const String old_server = settings_.server;
+    settings_.server = config["server"] | settings_.server;
+    settings_.server.trim();
+    settings_.model = config["model"] | settings_.model;
+    settings_.model.trim();
+    String api_key = config["api_key"] | String(kHiddenKey);
+    api_key.trim();
+    if (api_key != kHiddenKey) {
+      settings_.api_key = api_key;
+    } else if (settings_.server != old_server) {
+      // The key belongs to the old server. Sending it to another one would
+      // let anyone who can open the web interface get hold of it.
+      settings_.api_key = "";
+    }
+    settings_.parameters = config["parameters"] | settings_.parameters;
+    settings_.parameters.trim();
+    max_wait_s_ = constrain(config["max_wait"] | max_wait_s_, 0, 30);
+    version_++;
+    return true;
+  }
+
+  bool save() override {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    saving_ = true;
+    const bool saved = FileSystemSaveable::save();
+    saving_ = false;
+    return saved;
+  }
+
+  Settings settings() const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    return settings_;
+  }
+  uint32_t max_wait_ms() const { return max_wait_s_ * 1000UL; }
+  // Changes whenever the settings do.
+  uint32_t version() const { return version_; }
+
+ protected:
+  static constexpr char kHiddenKey[] = "********";
+
+  mutable std::recursive_mutex mutex_;
+  Settings settings_{"", "", "", "{\"temperature\":0}"};
+  int max_wait_s_ = 5;
+  bool saving_ = false;
+  std::atomic<uint32_t> version_{1};
+};
+
+const String ConfigSchema(const TranslationConfig& obj) {
+  return R"###({"type":"object","properties":{)###"
+         R"###("server":{"title":"Server address (e.g. http://192.168.1.10:11434 for Ollama; empty = no translation)","type":"string"})###"
+         R"###(,"model":{"title":"Model (e.g. translategemma:4b)","type":"string"})###"
+         R"###(,"api_key":{"title":"API key (if the server needs one; enter it again when you change the server)","type":"string"})###"
+         R"###(,"parameters":{"title":"Additional request parameters (JSON)","type":"string"})###"
+         R"###(,"max_wait":{"title":"Speak the original if the translation takes longer than (s, 0-30)","type":"integer"}}})###";
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // RGB LED
 
@@ -469,6 +569,7 @@ class AlarmLed : public BaseSystemStatusLed {
 
 std::shared_ptr<GuardianConfig> config;
 std::shared_ptr<SourcesConfig> sources;
+std::shared_ptr<TranslationConfig> translation_config;
 std::shared_ptr<AlarmLed> alarm_led;
 std::shared_ptr<MAX98357A> amplifier;
 std::shared_ptr<PicoTTS> tts;
@@ -505,6 +606,260 @@ bool signalk_connected() {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// Language model client
+//
+// The requests are made one at a time by a task of their own, so that a slow
+// server never holds up the event loop. The jobs go to the task and come back
+// through two queues; everything else belongs to the event loop.
+
+struct TranslationJob {
+  // Which settings it was made with
+  uint32_t settings_id = 0;
+  std::string notification;
+  std::string language;
+  std::string url;
+  std::string api_key;
+  std::string body;
+  // Result
+  bool answered = false;
+  std::string sentence;
+  std::string error;
+  uint32_t duration_ms = 0;
+};
+
+// How long the server may take. Much longer than an alarm waits for it: a
+// local server may have to load the model first.
+constexpr int kTranslationTimeoutMs = 30000;
+// Pause after a failed request
+constexpr uint32_t kTranslationRetryMs = 60000;
+// Includes the reasoning of the models that send it along.
+constexpr size_t kMaxTranslationResponseBytes = 65536;
+constexpr size_t kMaxTranslatedBytes = 1000;
+constexpr size_t kMaxTranslations = 32;
+// Enough for the TLS handshake
+constexpr uint32_t kTranslationTaskStackSize = 10240;
+
+QueueHandle_t translation_jobs = nullptr;
+QueueHandle_t translation_results = nullptr;
+
+esp_err_t on_translation_http_event(esp_http_client_event_t* event) {
+  if (event->event_id == HTTP_EVENT_ON_DATA) {
+    auto* response = static_cast<std::string*>(event->user_data);
+    if (response->size() + event->data_len > kMaxTranslationResponseBytes) {
+      return ESP_FAIL;
+    }
+    response->append(static_cast<const char*>(event->data), event->data_len);
+  }
+  return ESP_OK;
+}
+
+void request_translation(TranslationJob& job) {
+  std::string response;
+  esp_http_client_config_t http = {};
+  http.url = job.url.c_str();
+  http.method = HTTP_METHOD_POST;
+  http.timeout_ms = kTranslationTimeoutMs;
+  // A redirect would take the API key and the alarm elsewhere.
+  http.disable_auto_redirect = true;
+  http.buffer_size_tx = 2048;  // Some API keys are long
+  http.crt_bundle_attach = esp_crt_bundle_attach;
+  http.event_handler = on_translation_http_event;
+  http.user_data = &response;
+  esp_http_client_handle_t client = esp_http_client_init(&http);
+  if (client == nullptr) {
+    job.error = "invalid server address";
+    return;
+  }
+  esp_http_client_set_header(client, "Content-Type", "application/json");
+  if (!job.api_key.empty()) {
+    esp_http_client_set_header(client, "Authorization",
+                               ("Bearer " + job.api_key).c_str());
+  }
+  esp_http_client_set_post_field(client, job.body.c_str(), job.body.size());
+  const esp_err_t result = esp_http_client_perform(client);
+  const int status = esp_http_client_get_status_code(client);
+  esp_http_client_cleanup(client);
+
+  if (result != ESP_OK) {
+    job.error = std::string("no answer (") + esp_err_to_name(result) + ")";
+    return;
+  }
+  job.answered =
+      outlook_guardian::llm_parse_response(response, job.sentence, job.error);
+  if (status != 200) {
+    job.answered = false;
+    job.error = "HTTP " + std::to_string(status) + ": " + job.error;
+  }
+}
+
+void translation_task(void*) {
+  while (true) {
+    TranslationJob* job = nullptr;
+    if (xQueueReceive(translation_jobs, &job, portMAX_DELAY) != pdTRUE) {
+      continue;
+    }
+    const uint32_t started_at_ms = millis();
+    request_translation(*job);
+    job->duration_ms = millis() - started_at_ms;
+    xQueueSend(translation_results, &job, portMAX_DELAY);
+  }
+}
+
+// The state of the translation, in the event loop
+struct Translation {
+  bool started = false;     // The task is running
+  bool configured = false;  // The settings are complete
+  bool busy = false;        // The task has a job
+  bool checked = false;     // The server has answered with these settings
+  bool failed = false;      // The last request has failed...
+  uint32_t failed_at_ms = 0;  // ...at this time
+  uint32_t config_version = 0;
+  uint32_t settings_id = 0;
+  String language;
+  TranslationConfig::Settings settings;
+  std::string url;
+  // What to speak for the latest notifications: the original for one whose
+  // translation was not acceptable
+  std::deque<std::pair<String, String>> known;
+};
+Translation translation;
+StatusPageItem<String>* translation_status = nullptr;
+
+// Whether there is a point in waiting for a translation.
+bool translation_available() {
+  return translation.configured && WiFi.isConnected() &&
+         !(translation.failed &&
+           millis() - translation.failed_at_ms < kTranslationRetryMs);
+}
+
+void remember_translation(const String& message, const String& sentence) {
+  if (translation.known.size() >= kMaxTranslations) {
+    translation.known.pop_front();
+  }
+  translation.known.emplace_back(message, sentence);
+}
+
+const String* known_translation(const String& message) {
+  for (const auto& [known, sentence] : translation.known) {
+    if (known == message) {
+      return &sentence;
+    }
+  }
+  return nullptr;
+}
+
+void translation_failed(const std::string& error) {
+  translation.failed = true;
+  translation.failed_at_ms = millis();
+  ESP_LOGW(__FILENAME__, "Translation failed: %s", error.c_str());
+  translation_status->set(String("Failed: ") + error.c_str());
+}
+
+// Ask for the translation of a notification. Call only if not busy.
+void start_translation(const String& notification) {
+  auto job = std::make_unique<TranslationJob>();
+  job->settings_id = translation.settings_id;
+  job->notification = notification.c_str();
+  job->language = translation.language.c_str();
+  job->url = translation.url;
+  job->api_key = translation.settings.api_key.c_str();
+  job->body = outlook_guardian::llm_request(
+      translation.settings.model.c_str(),
+      translation.settings.parameters.c_str(),
+      outlook_guardian::llm_prompt(job->notification, job->language));
+  if (job->body.empty()) {
+    translation_failed("the additional parameters are not a JSON object");
+    return;
+  }
+  TranslationJob* pointer = job.get();
+  if (xQueueSend(translation_jobs, &pointer, 0) == pdTRUE) {
+    job.release();  // The task has it now
+    translation.busy = true;
+  }
+}
+
+void finish_translation(const TranslationJob& job) {
+  translation.busy = false;
+  if (job.settings_id != translation.settings_id) {
+    return;  // The settings have changed meanwhile
+  }
+  if (!job.answered) {
+    translation_failed(job.error);
+    return;
+  }
+  translation.failed = false;
+  translation.checked = true;
+  const String notification = job.notification.c_str();
+  std::string reason;
+  if (outlook_guardian::llm_accepts(job.notification, job.sentence,
+                                    job.language, reason)) {
+    ESP_LOGI(__FILENAME__, "Translated in %u ms: %s",
+             static_cast<unsigned>(job.duration_ms), job.sentence.c_str());
+    remember_translation(notification, job.sentence.c_str());
+    translation_status->set("Working (" + String(job.duration_ms / 1000.0f, 1) +
+                            " s): " + job.sentence.c_str());
+  } else {
+    ESP_LOGW(__FILENAME__, "Translation rejected, %s: %s", reason.c_str(),
+             job.sentence.c_str());
+    remember_translation(notification, notification);
+    translation_status->set(String("Rejected, ") + reason.c_str() + ": " +
+                            job.sentence.c_str());
+  }
+}
+
+// Take over changed settings. Returns true if there were any.
+bool update_translation_settings() {
+  const uint32_t version = translation_config->version();
+  const String language = config->language();
+  if (version == translation.config_version &&
+      language == translation.language) {
+    return false;
+  }
+  translation.config_version = version;
+  translation.settings_id++;
+  translation.language = language;
+  translation.settings = translation_config->settings();
+  translation.url =
+      outlook_guardian::llm_chat_url(translation.settings.server.c_str());
+  translation.known.clear();
+  translation.checked = false;
+  translation.failed = false;
+  translation.configured = translation.started && !translation.url.empty() &&
+                           translation.settings.model.length() > 0;
+  translation_status->set(
+      translation.configured                      ? "Not used yet"
+      : !translation.started                      ? "Failed to start"
+      : translation.settings.server.length() == 0 ? "Off"
+      : translation.url.empty()
+          ? "The server address must start with http:// or https://"
+          : "No model is set");
+  return true;
+}
+
+void setup_translation() {
+  translation_config =
+      std::make_shared<TranslationConfig>("/Outlook Guardian/Translation");
+  ConfigItem(translation_config)
+      ->set_title("Translation")
+      ->set_description(
+          "A language model that translates the alarms into the language of "
+          "the voice and makes them easier to understand. Any server with an "
+          "OpenAI-compatible API, on board or on the internet. The result is "
+          "shown on the status page.");
+  translation_status = new StatusPageItem<String>("Translation", "Off",
+                                                  "Outlook Guardian", 1000);
+  translation_jobs = xQueueCreate(1, sizeof(TranslationJob*));
+  translation_results = xQueueCreate(1, sizeof(TranslationJob*));
+  translation.started =
+      translation_jobs != nullptr && translation_results != nullptr &&
+      xTaskCreate(translation_task, "translation", kTranslationTaskStackSize,
+                  nullptr, 1, nullptr) == pdPASS;
+  if (!translation.started) {
+    ESP_LOGE(__FILENAME__, "Failed to start the translation");
+  }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // Alarms, from either Signal K or NMEA 2000
 
 constexpr size_t kMaxAlarms = 32;
@@ -526,7 +881,14 @@ struct Alarm {
   String method_before_snooze;
   bool spoken = false;
   uint32_t spoken_at_ms = 0;
+  // Since when there is something new to speak
+  uint32_t raised_at_ms = 0;
+  // Whether the language model is done with the message, and what to speak
+  // instead of it
+  bool translated = false;
+  String translation;
 
+  const String& speech() const { return translated ? translation : message; }
   bool is_acknowledged() const { return acknowledged || remote_acknowledged; }
   bool is_pending() const { return !is_acknowledged() && !snoozed; }
 };
@@ -603,11 +965,21 @@ void raise_alarm(const String& key, bool from_signalk, Severity severity,
   Alarm& alarm = it->second;
   if (alarm.severity != severity || alarm.message != message) {
     // New or changed: announce it again, whatever was done about it before.
-    ESP_LOGI(__FILENAME__, "Alarm %s: %s", key.c_str(), message.c_str());
+    ESP_LOGI(__FILENAME__, "Alarm %s%s: %s", key.c_str(),
+             remote_acknowledged ? " (acknowledged)"
+             : audible           ? ""
+                                 : " (no sound)",
+             message.c_str());
     // The snooze told the server to stop sounding the notification. The
     // snooze is over now, so undo that, or the changed alarm would stay
     // silent on every device.
     restore_notification_method(key, alarm, remote_acknowledged);
+    // One that keeps changing before it is spoken must not wait for its
+    // translation over and over again.
+    if (alarm.spoken || alarm.severity == Severity::kNone) {
+      alarm.raised_at_ms = millis();
+    }
+    alarm.translated = false;
     alarm.spoken = false;
     alarm.acknowledged = false;
     alarm.snoozed = false;
@@ -686,6 +1058,55 @@ void snooze_alarms() {
   }
 }
 
+// Get the alarms translated, the most severe first. Call before
+// process_alarms(), which speaks them.
+void process_translations() {
+  TranslationJob* finished = nullptr;
+  if (translation.busy &&
+      xQueueReceive(translation_results, &finished, 0) == pdTRUE) {
+    const std::unique_ptr<TranslationJob> job(finished);
+    finish_translation(*job);
+  }
+  if (update_translation_settings()) {
+    for (auto& [key, alarm] : alarms) {
+      alarm.translated = false;
+    }
+  }
+  if (!translation.configured) {
+    return;
+  }
+
+  const Alarm* next = nullptr;
+  for (auto& [key, alarm] : alarms) {
+    if (alarm.translated || !alarm.is_pending() || !alarm.audible ||
+        alarm.message.length() == 0 ||
+        alarm.message.length() > kMaxTranslatedBytes) {
+      continue;
+    }
+    const String* known = known_translation(alarm.message);
+    if (known != nullptr) {
+      alarm.translation = *known;
+      alarm.translated = true;
+      if (alarm.translation != alarm.message) {
+        // Too late for the first time: do not wait for the repetition.
+        alarm.spoken = false;
+      }
+    } else if (next == nullptr || alarm.severity > next->severity) {
+      next = &alarm;
+    }
+  }
+  if (translation.busy || !translation_available()) {
+    return;
+  }
+  if (next != nullptr) {
+    start_translation(next->message);
+  } else if (!translation.checked) {
+    // Try new settings right away, rather than with the first alarm. This
+    // also makes a local server load the model.
+    start_translation("Low oil pressure");
+  }
+}
+
 // The alarm being spoken, and what is left to speak of it
 String spoken_alarm_key;
 std::deque<String> spoken_alarm_pieces;
@@ -721,6 +1142,7 @@ bool continue_alarm(const Alarm* next, uint32_t now) {
 void process_alarms() {
   const uint32_t now = millis();
   const uint32_t repeat_interval_ms = config->repeat_interval_ms();
+  const bool can_translate = translation_available();
   Alarm* next = nullptr;
   const String* next_key = nullptr;
   Severity led_severity = Severity::kNone;
@@ -738,7 +1160,11 @@ void process_alarms() {
     if (!alarm.is_pending() || !alarm.audible ||
         alarm.message.length() == 0 ||
         !outlook_guardian::speech_due(alarm.spoken, alarm.spoken_at_ms,
-                                      repeat_interval_ms, now)) {
+                                      repeat_interval_ms, now) ||
+        outlook_guardian::llm_holds_back(
+            can_translate && alarm.message.length() <= kMaxTranslatedBytes,
+            alarm.translated, alarm.spoken, alarm.raised_at_ms,
+            translation_config->max_wait_ms(), now)) {
       continue;
     }
     // The most severe first, then the one that has waited the longest.
@@ -759,7 +1185,7 @@ void process_alarms() {
     next->spoken = true;
     next->spoken_at_ms = now;
     spoken_alarm_key = *next_key;
-    spoken_alarm_pieces = speech_pieces(next->message);
+    spoken_alarm_pieces = speech_pieces(next->speech());
     continue_alarm(nullptr, now);
   }
 }
@@ -1836,6 +2262,8 @@ void setup() {
           "connected.")
       ->set_requires_restart(true);
 
+  setup_translation();
+
   amplifier = std::make_shared<MAX98357A>(
       MAX98357A_BCLK_PIN, MAX98357A_LRC_PIN, MAX98357A_DIN_PIN);
   if (amplifier->begin()) {
@@ -1883,6 +2311,7 @@ void setup() {
   event_loop()->onRepeat(100, []() {
     check_alarm_source();
     raise_n2k_alarms();
+    process_translations();
     process_alarms();
     process_messages();
     process_setup_guide();

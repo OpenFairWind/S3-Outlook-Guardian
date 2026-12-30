@@ -109,7 +109,7 @@ curl -X POST http://localhost:3000/plugins/outlook-guardian/messages \
 |-------|---------|
 | `text` | What to say, up to 500 characters. Required. |
 | `devices` | Ids or names of the devices to speak on. A name shared by several devices stands for all of them. All the devices online if left out or `"all"`. |
-| `language` | One of the `languages` of the device, such as `en-GB`. It selects the pronunciation; nothing is translated. |
+| `language` | One of the `languages` of the device, such as `en-GB`. It selects the pronunciation; messages are not translated, unlike [alarms](translation). |
 | `voice` | One of the `voices` of the device: `Standard`, `Deep` or `High`. |
 | `speed` | In percent, from 50 to 200. |
 | `volume` | In percent, from 0 to 100. |
