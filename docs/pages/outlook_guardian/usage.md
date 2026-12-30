@@ -173,6 +173,17 @@ stateDiagram-v2
 
 If the access point is enabled in the WiFi settings, it is managed by SensESP and this fallback never takes over.
 
+## If the device restarts by itself
+
+Open the **Status** page before connecting a computer to the USB port: reading the serial console restarts the board, and the reason is lost. **Last reset reason** then tells where to look:
+
+| Reason | Meaning |
+|--------|---------|
+| `Power-on`, `Brownout`, `Power glitch` | The supply was interrupted or too weak: check the cable, the connectors and the power supply |
+| `USB` | A computer reset the board over USB |
+| `Software restart` | The device restarted itself, for example after a change of the settings or a long loss of the network |
+| `Panic/abort`, `Task watchdog`, `Interrupt watchdog`, `CPU lockup` | A fault of the firmware: report it |
+
 ## How alarms are spoken
 
 - The most severe alarm is spoken first.

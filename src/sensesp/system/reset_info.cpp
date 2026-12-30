@@ -1,6 +1,7 @@
 #include "sensesp/system/reset_info.h"
 
 #include <esp_attr.h>
+#include <esp_idf_version.h>
 #include <esp_system.h>
 
 namespace sensesp {
@@ -48,6 +49,19 @@ const char* reset_reason_str() {
       return "Brownout";
     case ESP_RST_SDIO:
       return "SDIO";
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
+    // Not defined by the ESP-IDF 4.4 of the espressif32 platform.
+    case ESP_RST_USB:
+      return "USB";
+    case ESP_RST_JTAG:
+      return "JTAG";
+    case ESP_RST_EFUSE:
+      return "eFuse error";
+    case ESP_RST_PWR_GLITCH:
+      return "Power glitch";
+    case ESP_RST_CPU_LOCKUP:
+      return "CPU lockup";
+#endif
     default:
       return "Unknown";
   }
