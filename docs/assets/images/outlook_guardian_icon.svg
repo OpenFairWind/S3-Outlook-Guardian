@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 0 232 232" role="img" aria-label="Signal K Outlook Guardian">
+  <title>Signal K Outlook Guardian</title>
+  <path d="M100 4C130 24 165 32 194 32V112C194 170 150 208 100 228C50 208 6 170 6 112V32C35 32 70 24 100 4Z" fill="#003399"/>
+  <path d="M95 48H105V76H95ZM76 72H124L132 120H68Z" fill="#fff"/>
+  <circle cx="100" cy="46" r="12" fill="#ffcc00"/>
+  <path d="M84 82H116L118 98H82Z" fill="#003399"/>
+  <path d="M48 122L100 106L152 122Q148 158 130 178H125q-12.5 -13 -25 0t-25 0H70Q52 158 48 122Z" fill="#fff" stroke="#003399" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M140 50A44 44 0 0 1 140 98M162 40A72 72 0 0 1 162 110M60 50A44 44 0 0 0 60 98M38 40A72 72 0 0 0 38 110" fill="none" stroke="#ffcc00" stroke-width="12" stroke-linecap="round"/>
+  <path d="M50 178q12.5 -13 25 0t25 0t25 0t25 0" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round"/>
+</svg>
