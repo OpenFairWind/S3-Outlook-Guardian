@@ -30,9 +30,9 @@ remote_theme: pmarsceill/just-the-docs
 url: "https://signalk.org"
 
 repository: SignalK/SensESP
-title: SensESP documentation
-description: Universal sensor device framework for the ESP32 platform
-logo: "/assets/images/sensesp_logo.svg"
+title: Signal K Outlook Guardian
+description: A talking alarm annunciator for boats, built on Signal K
+logo: "/assets/images/outlook_guardian_logo.svg"
 
 baseurl: "/SensESP"
 
