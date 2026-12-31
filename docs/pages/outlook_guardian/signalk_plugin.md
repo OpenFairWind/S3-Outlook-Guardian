@@ -143,6 +143,29 @@ The log has the time, severity, message and last known state of up to 100 notifi
 
 A user with read/write or admin permission can delete one entry or all of them. A notification that is still raised cannot be deleted. The log is kept in `notifications.json` in the data folder of the plugin and survives a restart of the server. It is written at most every 10 seconds, so a power cut can lose the latest changes.
 
+### Test notifications
+
+An administrator finds a panel marked **For testing only** at the bottom of the web application. It defines notifications and raises them at the press of a button, to check that the devices announce them, in which words and how loud. Nobody else sees the panel, and the server refuses the requests of anybody else. A server without security lets everybody administer it, and so everybody use the panel.
+
+| Field | Meaning |
+|-------|---------|
+| Path | Where the notification is raised, below `notifications.test.`. Each test needs a path of its own. |
+| Severity | Alert, warning, alarm or emergency |
+| Message | Up to 300 characters |
+| Ask for sound | Without it the notification is only shown, unless the device is set to speak those too |
+
+**Raise test** raises the notification until you press **Clear test**. Changing or deleting a raised test clears it first, and so does stopping the plugin. The definitions are kept in `test-notifications.json` in the data folder of the plugin.
+
+> A test is a genuine Signal K notification. All the devices on the server announce it, and every other display or program that follows the notifications may react, for example by sounding its own alarm or sending a message ashore. Tell the crew first.
+
+A test cannot be taken for a real alarm, nor touch one:
+
+- its path starts with `notifications.test.`, so it never replaces or clears the notification of an instrument,
+- its message starts with *Test:*, which is spoken and shown on every display; a translation that leaves the word out is rejected, with firmware that includes this check,
+- the web application marks it **TEST** for all the users, in the current notifications and in the log.
+
+This has consequences. A device with a [list of notification paths](alarm_sources) only hears a test if the list includes `test.*`, and a [mute time](usage#mute-times) set for a path does not apply to a test with the same name. As the message starts with *Test:*, the [fixed sentences](translation#fixed-sentences) are not used for it.
+
 ## API
 
 The API is at `/plugins/outlook-guardian` on the Signal K server. The server gives an administrator its OpenAPI description at `/skServer/openapi/plugins/outlook-guardian`.
@@ -159,6 +182,12 @@ The API is at `/plugins/outlook-guardian` on the Signal K server. The server giv
 | `POST /notifications/{id}/mute` | Read/Write | Mutes a notification for the time set on the device |
 | `DELETE /notifications/{id}` | Read/Write | Deletes a previous notification |
 | `DELETE /notifications?device={id}` | Read/Write | Deletes all the previous notifications of a device |
+| `GET /test-notifications` | Admin | The [test notifications](#test-notifications), and whether they are raised |
+| `POST /test-notifications` | Admin | Defines one, with `path`, `state`, `message` and `sound` |
+| `PUT /test-notifications/{id}` | Admin | Replaces a definition |
+| `DELETE /test-notifications/{id}` | Admin | Deletes a definition |
+| `POST /test-notifications/{id}/raise` | Admin | Raises it. Status 409 if it is raised already. |
+| `POST /test-notifications/{id}/clear` | Admin | Clears it |
 
 With security enabled, a program identifies itself with a Signal K token in the `Authorization: Bearer …` header. It gets one with an [access request](https://signalk.org/specification/1.7.0/doc/access_requests.html), like any other Signal K client.
 
@@ -273,4 +302,6 @@ An alarm that is due goes before the messages. A long message is spoken in piece
 | *Log in to the Signal K server…* | The server has security enabled and the browser is not logged in |
 | A message fails with `offline` or `the device is not connected` | The device has lost its connection. It reconnects by itself. |
 | A message is rejected with `unknown language` | The firmware was built without that voice; see [Development notes](development#languages) |
+| The panel for test notifications is missing | You are not logged in as an administrator, or the plugin is older |
+| A test is raised but a device stays silent | The paths set on the device do not include `test.*`, or the test does not ask for sound |
 | Two cards have the same name | Rename one of the devices, as described [above](#set-up-several-devices) |

@@ -158,6 +158,92 @@
           "503": { "$ref": "#/components/responses/Error" }
         }
       }
+    },
+    "/test-notifications": {
+      "get": {
+        "summary": "List the test notifications",
+        "description": "Requires an administrator, like all the requests about test notifications.",
+        "responses": {
+          "200": {
+            "description": "The definitions, by path",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/TestNotification" } } } }
+          }
+        }
+      },
+      "post": {
+        "summary": "Define a test notification",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TestNotificationRequest" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "The definition. It is not raised yet.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TestNotification" } } }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/test-notifications/{id}": {
+      "put": {
+        "summary": "Replace a definition",
+        "description": "If the test is raised, it is cleared first.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TestNotificationRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The new definition",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TestNotification" } } }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "delete": {
+        "summary": "Delete a definition",
+        "description": "If the test is raised, it is cleared first.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/test-notifications/{id}/raise": {
+      "post": {
+        "summary": "Raise a test notification",
+        "description": "Every client that follows the notifications of the server reacts to it. The message starts with Test: and the path with notifications.test.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": {
+            "description": "The definition, now raised",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TestNotification" } } }
+          },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/test-notifications/{id}/clear": {
+      "post": {
+        "summary": "Clear a test notification",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": {
+            "description": "The definition, no longer raised",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TestNotification" } } }
+          },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
     }
   },
   "components": {
@@ -238,6 +324,30 @@
             "description": "True if the notification is SILENCED because it asks for no sound, not because a device muted it"
           }
         }
+      },
+      "TestNotificationRequest": {
+        "type": "object",
+        "required": ["path", "state", "message"],
+        "properties": {
+          "path": { "type": "string", "maxLength": 100, "description": "Below `notifications.test.`, unique among the tests", "example": "bilge" },
+          "state": { "type": "string", "enum": ["alert", "warn", "alarm", "emergency"] },
+          "message": { "type": "string", "maxLength": 300, "example": "Bilge water level high" },
+          "sound": { "type": "boolean", "default": true, "description": "False to ask for no sound" }
+        }
+      },
+      "TestNotification": {
+        "allOf": [
+          { "$ref": "#/components/schemas/TestNotificationRequest" },
+          {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "key": { "type": "string", "description": "The whole Signal K path", "example": "notifications.test.bilge" },
+              "announced": { "type": "string", "description": "The message as raised", "example": "Test: Bilge water level high" },
+              "raised": { "type": "boolean" }
+            }
+          }
+        ]
       },
       "Device": {
         "type": "object",

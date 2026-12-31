@@ -132,7 +132,7 @@ Language models make mistakes. While this was developed, `translategemma:4b` tur
 - the depth is another number, such as the distance,
 - "high" or "low" is missing,
 - a limit has lost its "above" or "below", or a reading is taken for the limit,
-- a safety term is missing: man overboard, abandon ship, fire, collision, anchor or shoal,
+- a safety term is missing: man overboard, abandon ship, fire, collision, anchor or shoal, or the word *test* of a [test notification](signalk_plugin#test-notifications),
 - there are letters the voice cannot read, or far too many words.
 
 **These checks do not catch every mistake.** Some that passed them: "oil pressure", without a value, became "low oil pressure", and a collision risk lost the name of the other vessel. The display always shows the original message, so check it there. Try the alarms that matter on your boat before you rely on their translation, and leave the translation off if the crew understands the original.

@@ -138,3 +138,40 @@ button:disabled { opacity: 0.6; cursor: default; }
 #messages { list-style: none; margin: 0; padding: 0; }
 #messages li { border-top: 1px solid var(--line); padding: 8px 0; overflow-wrap: anywhere; }
 #messages small { display: block; color: var(--muted); }
+.tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: #ffc24b;
+  color: #14212b;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+#testing { margin-top: 16px; border: 2px dashed #d99400; overflow: hidden; }
+#testing .stripes {
+  height: 12px;
+  margin: -16px -16px 16px;
+  background: repeating-linear-gradient(135deg, #ffc24b 0 14px, #14212b 14px 28px);
+}
+#testing h3 { font-size: 1rem; margin: 16px 0 0; overflow-wrap: anywhere; }
+#testing button.secondary { background: transparent; border: 2px solid var(--accent); color: var(--accent); }
+#tests { list-style: none; margin: 0; padding: 0; }
+#tests li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+}
+#tests li > div:first-child { flex: 1 1 260px; overflow-wrap: anywhere; }
+#tests li.raised { border-left: 4px solid var(--alarm); padding-left: 10px; }
+#tests small { display: block; color: var(--muted); }
+#tests .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+#tests .buttons button { width: auto; }
+button.small.plain { color: var(--text); }
+label.check { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+label.check input { width: 22px; min-height: 22px; }

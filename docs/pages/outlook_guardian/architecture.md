@@ -247,6 +247,8 @@ The `alarms` path carries the alarm table. With 32 alarms it does not fit one We
 
 The plugin keeps a log of these lists. While a device is offline, or if its firmware has no list, whether an alarm is still raised is read from the notifications on the server. The ACK button of the web application does not involve the device either: it writes the `method` of the notification, as in [Alarm sources](alarm_sources#what-the-buttons-send), and every device follows as it would follow any other display. A mute has to end, so it belongs to one device: MUTE is a PUT on its `mute` path, which starts the same snooze as the button, and the device reports for how long.
 
+[Test notifications](signalk_plugin#test-notifications) are published by the plugin as deltas below `notifications.test.`, a branch of their own: on the path of a real alarm, clearing the test would clear the alarm too. The prefix and the *Test:* in front of the message are added by the plugin, not by the web application, so no client of the API can leave them out. Their routes are registered without an access level, for which the server demands an administrator.
+
 The status and a message with its overhead do not fit the 1 KB WebSocket buffer that SensESP uses by default, and an incoming message larger than the buffer is lost. The build therefore sets `SENSESP_SK_WS_BUFFER_SIZE` to 4096 bytes, which is also the largest message SensESP accepts, and the firmware does not compile with less.
 
 ## 8. Concurrency model
@@ -303,7 +305,7 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 | Host unit tests | Signal K state mapping, glob matching (including back-tracking), NMEA 2000 severity, state and identity, UTF-8 → CP437 conversion, word wrapping, speech ordering and repetition across the `millis()` wrap, splitting of messages, device id | `pio test -e native -f native/test_outlook_guardian` |
 | Host unit tests | Setup guide: the order of the steps, wrong password and missing network or server, repetition, sentences in every language | `pio test -e native -f native/test_outlook_guardian_setup_guide` |
 | Host unit tests | Translation: server address, request, parsing of the answer, and the checks on it, including mistakes a model has really made | `pio test -e native -f native/test_outlook_guardian_llm` |
-| Plugin tests | Validation, addressing, delivery and progress of messages, device time-out, access levels; log, deletion, acknowledgement and muting of notifications | `npm test` in `signalk-plugin` |
+| Plugin tests | Validation, addressing, delivery and progress of messages, device time-out, access levels; log, deletion, acknowledgement and muting of notifications; test notifications | `npm test` in `signalk-plugin` |
 | On-target framework tests | The SensESP tests in `test/system`, run on the board | `pio test -e pioarduino_esp32s3_test` |
 | Build | The application links against SensESP and all libraries for the ESP32-S3 | `pio run -e pioarduino_esp32s3` |
 | On target | Start-up, spoken welcome, web interface | Manual, on an ESP32-S3-DevKitC-1 N16R8 |

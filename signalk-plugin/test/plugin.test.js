@@ -163,7 +163,12 @@ test('the plugin follows the deltas and sets the access levels', () => {
       }
     }
   })
+  const adminOnly = () => {} // Tested in testing.test.js
   plugin.registerWithRouter({
+    get: adminOnly,
+    post: adminOnly,
+    put: adminOnly,
+    delete: adminOnly,
     access: (level) => {
       const add = (method) => (path, handle) => routes.push({ level, method, path, handle })
       return { get: add('get'), post: add('post'), delete: add('delete') }

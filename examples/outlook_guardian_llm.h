@@ -624,6 +624,10 @@ inline const std::vector<LlmTerm>& llm_glossary() {
        {"fire", "incendio", "Feuer", "incendio", "incendie"},
        {"fire", "incendio|fuoco", "feuer|brand", "incendio|fuego",
         "incendie|feu"}},
+      // A test raised with the Signal K plugin must not pass for a real alarm.
+      {"test",
+       {"test", "test", "Test", "prueba", "test"},
+       {"test", "test|prova", "test|probe", "test|prueba", "test|essai"}},
       {"collision",
        {"collision", "collisione", "Kollision", "colisión", "collision"},
        {"collision", "collision", "kollision", "colisi", "collision"}},

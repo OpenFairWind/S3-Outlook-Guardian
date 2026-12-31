@@ -58,7 +58,7 @@ async function request(path, options) {
   if (response.status === 401 || response.status === 403) {
     throw new Error(
       options
-        ? 'Log in to the Signal K server with read/write permission to do this.'
+        ? `Log in to the Signal K server with ${path.startsWith(TESTS) ? 'admin' : 'read/write'} permission to do this.`
         : 'Log in to the Signal K server to see the devices.'
     )
   }
@@ -218,7 +218,12 @@ function currentNotification({
     element(
       'div',
       'head',
-      element('strong', '', ALARM_STATES[severity]),
+      element(
+        'span',
+        '',
+        ...(isTest(key) ? [testTag()] : []),
+        element('strong', '', ALARM_STATES[severity])
+      ),
       element('span', '', statusText(status, mutedUntil, visualOnly))
     ),
     element('small', 'label', 'Received'),
@@ -268,6 +273,7 @@ function logEntry({ id, key, state, status, message, spoken, raisedAt }) {
     element(
       'div',
       '',
+      ...(isTest(key) ? [testTag()] : []),
       element('strong', severity, ALARM_STATES[severity]),
       ` ${message || key}`,
       element('small', '', time(raisedAt), ` · ${known(STATUSES, status, status)} · ${key}`),
@@ -425,6 +431,7 @@ let devices = []
 let notifications = []
 // Only decides which buttons to show: the server checks every request.
 let canWrite = false
+let isAdmin = false
 
 function updateForm() {
   setOptions(form.elements.device, [
@@ -446,6 +453,8 @@ function updateForm() {
     ])
   }
 }
+
+const testPanel = createTestPanel()
 
 const cards = new Map()
 function showDevices() {
@@ -496,6 +505,7 @@ function showMessages(messages) {
 }
 
 async function refresh() {
+  testPanel.refresh(isAdmin)
   try {
     const [deviceList, messages, notificationList] = await Promise.all([
       request('/devices'),
@@ -551,6 +561,8 @@ async function checkLogin() {
     const { authenticationRequired, userLevel } = await response.json()
     canWrite =
       authenticationRequired === false || ['readwrite', 'admin'].includes(userLevel)
+    // Without security the server lets everybody administer it.
+    isAdmin = authenticationRequired === false || userLevel === 'admin'
   } catch {
     // Keep what is known: refresh() reports a server that does not answer.
   }

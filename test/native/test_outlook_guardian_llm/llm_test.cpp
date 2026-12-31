@@ -542,6 +542,26 @@ void test_accepts_good_answers(void) {
                            "Feuer im Maschinenraum.", "de-DE"));
 }
 
+// The tests of the Signal K plugin start with "Test: ", which must be heard.
+void test_a_test_stays_a_test(void) {
+  for (const char* message :
+       {"Test: Shallow water, depth 1.8 m, 200 m to the NW",
+        "Test: shoal ahead in 90 s", "Test: Shoal under the vessel",
+        "Test: ENG STBD HI TEMP 104C", "Test: bilge pump running",
+        "Test: House battery below 11.8 V",
+        "Test: Collision risk: X, CPA 1 NM in 2 min"}) {
+    assert_text("", phrase(message, "it-IT"));
+  }
+  TEST_ASSERT_FALSE(accepts("Test: Bilge water level high",
+                            "Livello dell'acqua in sentina alto.", "it-IT"));
+  TEST_ASSERT_TRUE(accepts("Test: Bilge water level high",
+                           "Test: livello dell'acqua in sentina alto.",
+                           "it-IT"));
+  TEST_ASSERT_TRUE(accepts("Test: Bilge water level high",
+                           "Prueba: nivel alto de agua en la sentina.",
+                           "es-ES"));
+}
+
 void test_rejects_ramblings(void) {
   TEST_ASSERT_FALSE(accepts("Low oil", "", "it-IT"));
   TEST_ASSERT_FALSE(
@@ -622,6 +642,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_numbers);
   RUN_TEST(test_rejects_wrong_answers);
   RUN_TEST(test_accepts_good_answers);
+  RUN_TEST(test_a_test_stays_a_test);
   RUN_TEST(test_rejects_ramblings);
   RUN_TEST(test_holds_back);
   RUN_TEST(test_wakes_model);
