@@ -118,7 +118,7 @@ The bus runs at 250 kbit/s. On an NMEA 2000 (DeviceNet Micro-C) drop cable the f
 | Pin | Name | Wire colour | Connect to |
 |-----|------|-------------|-----------|
 | 1 | Shield | Bare | Nothing |
-| 2 | NET-S (+12 V) | Red | See [Power the device](#power-the-device) |
+| 2 | NET-S (+12 V) | Red | See [Power the device](#17-power-the-device) |
 | 3 | NET-C (0 V) | Black | GND of the device |
 | 4 | NET-H | White | CANH of the transceiver |
 | 5 | NET-L | Blue | CANL of the transceiver |
@@ -249,4 +249,4 @@ The on-board RGB LED is on GPIO 48 on DevKitC-1 v1.0 boards and on GPIO 38 on v1
 
 On the N16R8 module GPIO 35, 36 and 37 are used by the PSRAM, GPIO 19 and 20 by the USB socket and GPIO 0, 3, 45 and 46 are strapping pins: do not move a function to any of these.
 
-Next: [Step 2: Install the software and flash the firmware](building).
+Next: [Step 2: Install the software and flash the firmware](building.md).

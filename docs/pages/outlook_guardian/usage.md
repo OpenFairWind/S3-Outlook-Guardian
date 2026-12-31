@@ -7,7 +7,7 @@ nav_order: 40
 
 # Step 4: Configure and test
 
-With the device on the network, this step adapts it to the vessel and its crew, then verifies the complete chain — from a notification on the Signal K server to a spoken sentence, a lit LED and an acknowledgement travelling back to the server. The second half of the page describes the device's behaviour in daily operation. The rules that govern that behaviour are derived formally in [System architecture](architecture).
+With the device on the network, this step adapts it to the vessel and its crew, then verifies the complete chain — from a notification on the Signal K server to a spoken sentence, a lit LED and an acknowledgement travelling back to the server. The second half of the page describes the device's behaviour in daily operation. The rules that govern that behaviour are derived formally in [System architecture](architecture.md).
 
 ## 4.1 Choose the language and voice
 
@@ -22,17 +22,17 @@ With the device on the network, this step adapts it to the vessel and its crew, 
 | Speech speed | 100 | In percent, from 50 to 200. |
 | Volume | 50 | In percent. |
 | Repeat an unacknowledged alarm every | 30 | In seconds. 0 speaks each alarm once. |
-| Speak the notifications sent without sound, too | Off | See [notifications without sound](alarm_sources#notifications-without-sound). |
+| Speak the notifications sent without sound, too | Off | See [notifications without sound](alarm_sources.md#notifications-without-sound). |
 | Mute an alarm for | 300 | In seconds, from 1 to 86400 (a day). See [Mute times](#mute-times). |
 | Other mute times by Signal K path | *(empty)* | Exceptions, as `path = seconds`, separated by commas. |
 | Speak a short self-test every | 24 | In hours, up to 168, counted from the start. 0 for never. See [Self-test](#self-test). |
 | Speak a welcome message at startup | On | Untick to start silently. |
 | Welcome message | *(empty)* | The sentence spoken at startup. Leave it empty for the standard announcement, "Signal K Outlook Guardian active", in the chosen language. |
-| Speak a step-by-step guide until the device is set up | On | The [spoken setup guide](first_start#the-spoken-guide). Untick to set the device up without it. Takes effect at the next start. |
+| Speak a step-by-step guide until the device is set up | On | The [spoken setup guide](first_start.md#the-spoken-guide). Untick to set the device up without it. Takes effect at the next start. |
 
 ### Mute times
 
-The *Snooze* button and the MUTE button of the [web application](signalk_plugin#acknowledge-and-mute) keep an alarm quiet for a time, 300 seconds unless you change it. To give some notifications a time of their own, list their Signal K paths:
+The *Snooze* button and the MUTE button of the [web application](signalk_plugin.md#acknowledge-and-mute) keep an alarm quiet for a time, 300 seconds unless you change it. To give some notifications a time of their own, list their Signal K paths:
 
 ```
 notifications.mob = 30, notifications.navigation.anchor = 60, notifications.electrical.* = 1800
@@ -48,7 +48,7 @@ If the device restarts while an alarm is muted, the mute ends and the alarm is s
 
 Changes apply to the next spoken message; no restart is needed. The welcome message is heard at the next start.
 
-The language selects the voice. It does not translate: a Signal K notification written in English is read with Italian pronunciation if the language is `it-IT`. Sentences the device composes itself, which are the startup announcement, the setup guide and the NMEA 2000 alerts, are in the chosen language. To have the notifications translated too, set up a [language model](translation).
+The language selects the voice. It does not translate: a Signal K notification written in English is read with Italian pronunciation if the language is `it-IT`. Sentences the device composes itself, which are the startup announcement, the setup guide and the NMEA 2000 alerts, are in the chosen language. To have the notifications translated too, set up a [language model](translation.md).
 
 ## 4.2 Choose what is announced
 
@@ -107,10 +107,10 @@ Send the same delta again with `"state": "normal"`. The LED goes off.
 ## 4.6 Install it on board
 
 1. Disconnect the USB cable.
-2. Power the board's 5 V pin from the 5 V DC-DC converter, as described in [Power the device](hardware#power-the-device).
+2. Power the board's 5 V pin from the 5 V DC-DC converter, as described in [Power the device](hardware.md#17-power-the-device).
 3. If you wired the CAN transceiver, connect it to the NMEA 2000 bus with a drop cable.
 
-To watch the device from the Signal K server, or to make it speak from other programs, install the [Signal K plugin](signalk_plugin).
+To watch the device from the Signal K server, or to make it speak from other programs, install the [Signal K plugin](signalk_plugin.md).
 
 The device is ready. The rest of this page describes how it behaves in daily use.
 
@@ -129,7 +129,7 @@ The LED shows the most severe alarm currently raised.
 
 The LED **blinks** while at least one alarm is waiting for a reaction, and is **steady** once all alarms have been acknowledged or snoozed. It goes off when the alarm conditions have cleared.
 
-A lost connection to the Signal K server is [an alarm of its own](alarm_sources#when-the-server-is-not-connected). For the state of the WiFi and Signal K connections, use the web interface's status page for that.
+A lost connection to the Signal K server is [an alarm of its own](alarm_sources.md#when-the-server-is-not-connected). For the state of the WiFi and Signal K connections, use the web interface's status page for that.
 
 The two red flashes last as long as the fault does, and the display shows `NO AUDIO` on its second line. Everything else keeps working: the alarms are received, shown on the display and answered with the buttons, but none is spoken. The fault is detected when the board cannot start its I2S output or the speech engine, which happens for example on a board without PSRAM, and while it runs, when two sentences in a row could not be played. An alarm that was not played is tried again after 10 seconds. A disconnected amplifier or speaker cannot be detected, as the amplifier sends nothing back to the board. Check the serial console for the reason and restart the device.
 
@@ -156,7 +156,7 @@ The display dims while no alarm is raised. Accented letters that the display fon
 
 ## Buttons
 
-Both buttons act on the alarms that the device has already spoken. One that is still waiting for its turn when you press the button is not affected: it is spoken next, so that no alarm is silenced before anybody has heard it. Alarms that are not to be spoken, or cannot be because the audio output does not work, are answered as well. Their effect on an alarm follows the life-cycle below; the complete state machine is in [System architecture](architecture#22-life-cycle).
+Both buttons act on the alarms that the device has already spoken. One that is still waiting for its turn when you press the button is not affected: it is spoken next, so that no alarm is silenced before anybody has heard it. Alarms that are not to be spoken, or cannot be because the audio output does not work, are answered as well. Their effect on an alarm follows the life-cycle below; the complete state machine is in [System architecture](architecture.md#22-life-cycle).
 
 ```mermaid
 flowchart LR
@@ -173,7 +173,7 @@ flowchart LR
 | Acknowledge | The alarms are no longer spoken. The LED stays lit, steady, until the conditions clear. |
 | Snooze | The alarms keep quiet for the [mute time](#mute-times), each for its own. If they are still raised afterwards, they are spoken again. |
 
-While the [spoken setup guide](first_start#the-spoken-guide) is active and there is no alarm to react to, *Acknowledge* repeats the current step and *Snooze* stops the guide.
+While the [spoken setup guide](first_start.md#the-spoken-guide) is active and there is no alarm to react to, *Acknowledge* repeats the current step and *Snooze* stops the guide.
 
 An alarm that changes, for example from warning to alarm or with a new message, is announced again even if it had been acknowledged.
 
@@ -212,7 +212,7 @@ Open the **Status** page before connecting a computer to the USB port: reading t
 ## How alarms are spoken
 
 - The most severe alarm is spoken first.
-- The [state](translation#the-state-comes-first) of a Signal K notification is spoken before its message, e.g. "Warning: bilge pump running."
+- The [state](translation.md#the-state-comes-first) of a Signal K notification is spoken before its message, e.g. "Warning: bilge pump running."
 - A Signal K notification without a message is announced by its state and its path, e.g. "Alarm: propulsion port oil pressure."
 - An alarm is repeated at the configured interval until it clears or is acknowledged or snoozed.
 - An alarm that clears before its turn to be spoken comes is still spoken once, up to 30 seconds later.
@@ -222,6 +222,6 @@ Open the **Status** page before connecting a computer to the USB port: reading t
 
 ## Spoken messages
 
-Other programs can make the device speak through the [Signal K plugin](signalk_plugin), each message with its own language, voice, speed and volume. A message is spoken once, is not shown on the LED or the display, and the buttons do not act on it. An alarm goes before a message, also in the middle of a long one.
+Other programs can make the device speak through the [Signal K plugin](signalk_plugin.md), each message with its own language, voice, speed and volume. A message is spoken once, is not shown on the LED or the display, and the buttons do not act on it. An alarm goes before a message, also in the middle of a long one.
 
-For exactly how each kind of notification and alert is treated, see [Alarm sources](alarm_sources).
+For exactly how each kind of notification and alert is treated, see [Alarm sources](alarm_sources.md).

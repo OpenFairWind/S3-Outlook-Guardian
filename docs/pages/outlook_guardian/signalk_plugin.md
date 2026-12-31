@@ -77,24 +77,24 @@ The devices need firmware that includes the companion paths, and an access reque
 
 A device needs nothing special to be one of many: its id is unique from the factory. Its name is not. Every device starts out as `outlook-guardian`, so give each its own before adding the next one:
 
-1. Power up one new device at a time and [connect it](first_start), so that you do not mix up their setup networks.
+1. Power up one new device at a time and [connect it](first_start.md), so that you do not mix up their setup networks.
 2. On its web interface open **System → Device Name**, enter for example `guardian-helm`, save, and restart it.
 3. From then on its address is `http://guardian-helm.local/`, and the web application shows it under that name.
 
 Each device makes its own access request to the server, and has its own language, voice, volume and alarm sources.
 
-All the devices that subscribe to a notification speak it. Acknowledging or snoozing it on one device silences it on the others, as described in [Alarm sources](alarm_sources#method).
+All the devices that subscribe to a notification speak it. Acknowledging or snoozing it on one device silences it on the others, as described in [Alarm sources](alarm_sources.md#method).
 
 ## The web application
 
 There is one card per device, updated every two seconds:
 
 - whether it is online, and when it was last heard of if it is not,
-- the current notifications, that is those still raised, the most severe first, with their state, as on the [display](usage#display),
+- the current notifications, that is those still raised, the most severe first, with their state, as on the [display](usage.md#display),
 - for each of them the message as received and, below it, [what the device has said](#received-and-spoken),
 - the most severe alarm raised, how many are raised and how many are waiting for a reaction,
 - whether the audio output works, whether it is speaking and how many messages are waiting,
-- its voice settings, whether the [translation](translation) is on, NMEA 2000 traffic, display, address, WiFi signal and running time,
+- its voice settings, whether the [translation](translation.md) is on, NMEA 2000 traffic, display, address, WiFi signal and running time,
 - the log of its previous notifications.
 
 What is shown for an offline device is its last known state.
@@ -103,17 +103,17 @@ The form below the cards speaks a message on one device or on all those online. 
 
 ### Received and spoken
 
-With a [language model](translation) set up on the device, what is spoken is not what was received. Each notification, current or previous, therefore shows both:
+With a [language model](translation.md) set up on the device, what is spoken is not what was received. Each notification, current or previous, therefore shows both:
 
 - **Received**: the message of the notification, unchanged.
 - **Spoken in** the language set on the device: the sentence given to the voice, translated and reworded by the language model.
 
-An alarm for which the device has a [fixed sentence](translation#fixed-sentences) says *In fixed words for this kind of alarm*. If the original was spoken instead, it says *Spoken with the voice for* that language, and the line below the sentence tells why:
+An alarm for which the device has a [fixed sentence](translation.md#fixed-sentences) says *In fixed words for this kind of alarm*. If the original was spoken instead, it says *Spoken with the voice for* that language, and the line below the sentence tells why:
 
 | Line | Meaning |
 |------|---------|
 | *the translation is off* | No language model is set up on the device |
-| *the translation was rejected* | The answer failed one of the [checks](translation#what-can-go-wrong), given in brackets |
+| *the translation was rejected* | The answer failed one of the [checks](translation.md#what-can-go-wrong), given in brackets |
 | *the language model could not be reached* | The device has no answer from the server, or an error. Its **Status** page has the details. |
 | *the translation was not ready in time* | The time limit was over. The translation follows once it is there. |
 | *too long to translate* | The message has more than 1000 bytes |
@@ -131,7 +131,7 @@ Both act on the one notification they belong to, whereas the buttons of a device
 
 A notification marked *Visual only* was not muted: its `method` does not contain `sound`, so the device shows it but does not speak it. *Muted* means that it was silenced. If another program silences a notification only by removing `sound` from its `method`, it is shown as *Visual only* too.
 
-The mute time is 300 seconds, unless you set another one [on the device](usage#mute-times), for all the notifications or by Signal K path. The device whose card the button is on applies its own mute time, and then turns the sound back on for all of them. The card shows until when. A notification that changes is announced again at once.
+The mute time is 300 seconds, unless you set another one [on the device](usage.md#mute-times), for all the notifications or by Signal K path. The device whose card the button is on applies its own mute time, and then turns the sound back on for all of them. The card shows until when. A notification that changes is announced again at once.
 
 MUTE needs the device to be online and to run firmware that has mute times; the web application says so if it is not possible. ACK works in any case.
 
@@ -164,7 +164,7 @@ A test cannot be taken for a real alarm, nor touch one:
 - its message starts with *Test:*, which is spoken and shown on every display; a translation that leaves the word out is rejected, with firmware that includes this check,
 - the web application marks it **TEST** for all the users, in the current notifications and in the log.
 
-This has consequences. A device with a [list of notification paths](alarm_sources) only hears a test if the list includes `test.*`, and a [mute time](usage#mute-times) set for a path does not apply to a test with the same name. As the message starts with *Test:*, the [fixed sentences](translation#fixed-sentences) are not used for it.
+This has consequences. A device with a [list of notification paths](alarm_sources.md) only hears a test if the list includes `test.*`, and a [mute time](usage.md#mute-times) set for a path does not apply to a test with the same name. As the message starts with *Test:*, the [fixed sentences](translation.md#fixed-sentences) are not used for it.
 
 ## API
 
@@ -205,7 +205,7 @@ curl -X POST http://localhost:3000/plugins/outlook-guardian/messages \
 |-------|---------|
 | `text` | What to say, up to 500 characters. Required. |
 | `devices` | Ids or names of the devices to speak on. A name shared by several devices stands for all of them. All the devices online if left out or `"all"`. |
-| `language` | One of the `languages` of the device, such as `en-GB`. It selects the pronunciation; messages are not translated, unlike [alarms](translation). |
+| `language` | One of the `languages` of the device, such as `en-GB`. It selects the pronunciation; messages are not translated, unlike [alarms](translation.md). |
 | `voice` | One of the `voices` of the device: `Standard`, `Deep` or `High`. |
 | `speed` | In percent, from 50 to 200. |
 | `volume` | In percent, from 0 to 100. |
@@ -268,7 +268,7 @@ The messages are kept in memory and forgotten when the server restarts.
 }
 ```
 
-`spoken` is what the device has last said about the notification: `null` if nothing yet, and missing if its firmware does not tell. `text` is what the voice was given, without abbreviations. `translation` is `translated`, `phrase` for a [fixed sentence](translation#fixed-sentences), or, if `text` is the original, the reason: `off`, `rejected`, `failed`, `late` or `too long`. With `rejected`, `reason` tells what was wrong with the translation.
+`spoken` is what the device has last said about the notification: `null` if nothing yet, and missing if its firmware does not tell. `text` is what the voice was given, without abbreviations. `translation` is `translated`, `phrase` for a [fixed sentence](translation.md#fixed-sentences), or, if `text` is the original, the reason: `off`, `rejected`, `failed`, `late` or `too long`. With `rejected`, `reason` tells what was wrong with the translation.
 
 `source` is `signalk`, `n2k`, or `device` for an alarm of the device itself, such as a lost connection to the server.
 
@@ -301,7 +301,7 @@ An alarm that is due goes before the messages. A long message is spoken in piece
 | A device does not appear | It has read-only permission, runs older firmware, or is connected to another server |
 | *Log in to the Signal K server…* | The server has security enabled and the browser is not logged in |
 | A message fails with `offline` or `the device is not connected` | The device has lost its connection. It reconnects by itself. |
-| A message is rejected with `unknown language` | The firmware was built without that voice; see [Development notes](development#languages) |
+| A message is rejected with `unknown language` | The firmware was built without that voice; see [Development notes](development.md#languages) |
 | The panel for test notifications is missing | You are not logged in as an administrator, or the plugin is older |
 | A test is raised but a device stays silent | The paths set on the device do not include `test.*`, or the test does not ask for sound |
 | Two cards have the same name | Rename one of the devices, as described [above](#set-up-several-devices) |

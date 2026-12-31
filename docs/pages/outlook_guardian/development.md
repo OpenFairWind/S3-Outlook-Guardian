@@ -7,7 +7,7 @@ nav_order: 60
 
 # Development notes
 
-These notes are for maintainers who change or extend the firmware. They complement the design description in [System architecture](architecture) with the practical details: where things are, how they are built and tested, and which parts of the framework were modified.
+These notes are for maintainers who change or extend the firmware. They complement the design description in [System architecture](architecture.md) with the practical details: where things are, how they are built and tested, and which parts of the framework were modified.
 
 ## Files
 
@@ -24,7 +24,7 @@ These notes are for maintainers who change or extend the firmware. They compleme
 | `src/sensesp/system/pico_tts.h` | `PicoTTS`: queued text-to-speech output |
 | `src/sensesp/system/max98357a.h` | `MAX98357A`: I2S amplifier driver |
 | `lib/picotts/` | PlatformIO wrapper around the `esp-picotts` submodule, with support for several built-in languages |
-| `signalk-plugin/` | The [companion Signal K plugin](signalk_plugin), its web application and its tests |
+| `signalk-plugin/` | The [companion Signal K plugin](signalk_plugin.md), its web application and its tests |
 | `platformio.ini` | The `[esp32s3]` board section and the `pioarduino_esp32s3` environment |
 
 ## Application structure
@@ -103,7 +103,7 @@ Changing the partition table moves the configuration filesystem, so the device's
 
 - `SensESPAppBuilder::set_system_status_led()` and `SensESPApp::set_system_status_led()` accept any `BaseSystemStatusLed` instead of only the monochrome `SystemStatusLed`. This is what lets the application install its own RGB LED handler.
 - `PicoTTS::say()` takes an optional volume for a single utterance.
-- `SENSESP_SK_WS_BUFFER_SIZE` is raised to 4096 bytes in the `[esp32s3]` section, for the [status and the messages](architecture#7-companion-plugin).
+- `SENSESP_SK_WS_BUFFER_SIZE` is raised to 4096 bytes in the `[esp32s3]` section, for the [status and the messages](architecture.md#7-companion-plugin).
 - `SENSESP_MAX_RECEIVED_VALUE_UPDATES` is raised from 20 to 200 in the same section. After a subscription the server sends every notification within a few milliseconds, faster than the event loop takes them, and those that do not fit the queue are lost.
 - `SENSESP_SK_WS_PING_INTERVAL_S` and `SENSESP_SK_WS_PONG_TIMEOUT_S` set how soon a dead connection to the server is noticed. The `[esp32s3]` section sets 5 and 15 seconds; other boards keep the 10 and 120 seconds of the WebSocket client.
 - `PicoTTS::failures()` and `PicoTTS::is_failing()` tell whether the speech was played.
@@ -138,7 +138,7 @@ The framework's on-target tests (`test/system`) run on the board itself, connect
 pio test -e pioarduino_esp32s3_test
 ```
 
-This environment builds the tests without the application and reports the results on the native USB port instead of UART0. The tests replace the firmware on the board, so [flash the application](building) again afterwards. The settings stored on the board are kept. `system/test_pico_tts` speaks texts longer than the buffers of the speech engine and takes about a minute; it needs no amplifier. It also makes the engine fail, through the `PICOTTS_FAULT_INJECTION` build flag of this environment, to check that the speech recovers.
+This environment builds the tests without the application and reports the results on the native USB port instead of UART0. The tests replace the firmware on the board, so [flash the application](building.md) again afterwards. The settings stored on the board are kept. `system/test_pico_tts` speaks texts longer than the buffers of the speech engine and takes about a minute; it needs no amplifier. It also makes the engine fail, through the `PICOTTS_FAULT_INJECTION` build flag of this environment, to check that the speech recovers.
 
 A new decision rule belongs in `outlook_guardian_logic.h` together with a test, rather than inline in the application, whenever it can be expressed without Arduino types.
 

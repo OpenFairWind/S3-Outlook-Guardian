@@ -8,7 +8,7 @@ nav_order: 45
 # System architecture
 {: .no_toc }
 
-This page describes the Outlook Guardian firmware as a system: how it is layered, how an alarm is represented and how it evolves, how competing alarms are scheduled for speech, how work is divided between execution contexts, what resources it consumes, and how it behaves when parts of it fail. It is written for readers who want to review, maintain or extend the design; operating instructions are in the [step-by-step guide](index#reading-guide).
+This page describes the Outlook Guardian firmware as a system: how it is layered, how an alarm is represented and how it evolves, how competing alarms are scheduled for speech, how work is divided between execution contexts, what resources it consumes, and how it behaves when parts of it fail. It is written for readers who want to review, maintain or extend the design; operating instructions are in the [step-by-step guide](index.md#reading-guide).
 
 1. TOC
 {:toc}
@@ -118,7 +118,7 @@ stateDiagram-v2
 
 When the authority changes, the alarms of the other source are discarded, because they are no longer being kept up to date; the new source re-asserts whatever is still active (Signal K re-sends the current notification values on subscription, NMEA 2000 equipment re-broadcasts active alerts). The cost of this design is a possible double announcement during the few seconds between power-up and the first Signal K connection; its benefit is that a WiFi outage, a server crash or a missing server degrades the device to bus-level operation instead of silencing it.
 
-Losing the server is announced as an alarm of the device itself, under the key `device:signalk` (`check_alarm_source()`, `link_loss_due()`). It takes over the severity of the worst alarm lost, since the LED would otherwise go off while the hazard may still be there. The WebSocket client pings the server every 5 seconds and gives up after 15 seconds without an answer (`SENSESP_SK_WS_PING_INTERVAL_S`, `SENSESP_SK_WS_PONG_TIMEOUT_S`); its own default is two minutes. The [rules](alarm_sources#when-the-server-is-not-connected) are in Alarm sources.
+Losing the server is announced as an alarm of the device itself, under the key `device:signalk` (`check_alarm_source()`, `link_loss_due()`). It takes over the severity of the worst alarm lost, since the LED would otherwise go off while the hazard may still be there. The WebSocket client pings the server every 5 seconds and gives up after 15 seconds without an answer (`SENSESP_SK_WS_PING_INTERVAL_S`, `SENSESP_SK_WS_PONG_TIMEOUT_S`); its own default is two minutes. The [rules](alarm_sources.md#when-the-server-is-not-connected) are in Alarm sources.
 
 ## 4. Correlating NMEA 2000 alert messages
 
@@ -200,9 +200,9 @@ The order has two intended properties. Within a severity class it is a round-rob
 
 ### Translation
 
-`llm_plain()` first takes [calculations](translation#calculations-are-not-read-out) out of the message, when the alarm is raised. The result, `plain`, is what is spoken without a translation, what the language model gets, and what decides whether a changed message is announced anew.
+`llm_plain()` first takes [calculations](translation.md#calculations-are-not-read-out) out of the message, when the alarm is raised. The result, `plain`, is what is spoken without a translation, what the language model gets, and what decides whether a changed message is announced anew.
 
-With a [language model](translation) set up, `process_translations()` runs before the scheduler. It hands the most severe untranslated alarm to the translation task, one at a time, and keeps the last 32 results for alarms that come back. The scheduler holds an alarm that has never been spoken back until its translation is there, but for no longer than the configured time since it was raised; the time does not start again if the message changes meanwhile. After that, and from a failed request until one succeeds, the original is spoken. A translation that arrives later marks the alarm as not spoken, so that it is heard at once.
+With a [language model](translation.md) set up, `process_translations()` runs before the scheduler. It hands the most severe untranslated alarm to the translation task, one at a time, and keeps the last 32 results for alarms that come back. The scheduler holds an alarm that has never been spoken back until its translation is there, but for no longer than the configured time since it was raised; the time does not start again if the message changes meanwhile. After that, and from a failed request until one succeeds, the original is spoken. A translation that arrives later marks the alarm as not spoken, so that it is heard at once.
 
 `llm_accepts()` compares every answer with the notification before it is used. A rejected answer is remembered as "speak the original" and not asked for again. A failed request stops all requests for a minute. Nothing waits for a translation until one has succeeded again.
 
@@ -245,9 +245,9 @@ Messages are delivered as PUT requests rather than published as values. The serv
 
 The `alarms` path carries the alarm table. With 32 alarms it does not fit one WebSocket message, so it is sent in pages of at most 1200 bytes, one per second, which leaves room for a status sent at the same time: `{"seq": 7, "page": 0, "pages": 2, "alarms": [{"source", "key", "state", "status", "message", "spoken"}, …]}`. `spoken` is what the device has last said about the alarm, `{"text", "language", "translation", "reason"}`, or null. It is recorded when the speech starts, and reset when the message changes. The plugin takes a list once it has all the pages of the same `seq`; if one is lost, it waits for the next list, 15 seconds later at most. After a connection the device waits five seconds before it sends the first list, since its table is empty until the server has sent the notifications, and the plugin would take all the alarms for cleared.
 
-The plugin keeps a log of these lists. While a device is offline, or if its firmware has no list, whether an alarm is still raised is read from the notifications on the server. The ACK button of the web application does not involve the device either: it writes the `method` of the notification, as in [Alarm sources](alarm_sources#what-the-buttons-send), and every device follows as it would follow any other display. A mute has to end, so it belongs to one device: MUTE is a PUT on its `mute` path, which starts the same snooze as the button, and the device reports for how long.
+The plugin keeps a log of these lists. While a device is offline, or if its firmware has no list, whether an alarm is still raised is read from the notifications on the server. The ACK button of the web application does not involve the device either: it writes the `method` of the notification, as in [Alarm sources](alarm_sources.md#what-the-buttons-send), and every device follows as it would follow any other display. A mute has to end, so it belongs to one device: MUTE is a PUT on its `mute` path, which starts the same snooze as the button, and the device reports for how long.
 
-[Test notifications](signalk_plugin#test-notifications) are published by the plugin as deltas below `notifications.test.`, a branch of their own: on the path of a real alarm, clearing the test would clear the alarm too. The prefix and the *Test:* in front of the message are added by the plugin, not by the web application, so no client of the API can leave them out. Their routes are registered without an access level, for which the server demands an administrator.
+[Test notifications](signalk_plugin.md#test-notifications) are published by the plugin as deltas below `notifications.test.`, a branch of their own: on the path of a real alarm, clearing the test would clear the alarm too. The prefix and the *Test:* in front of the message are added by the plugin, not by the web application, so no client of the API can leave them out. Their routes are registered without an access level, for which the server demands an administrator.
 
 The status and a message with its overhead do not fit the 1 KB WebSocket buffer that SensESP uses by default, and an incoming message larger than the buffer is lost. The build therefore sets `SENSESP_SK_WS_BUFFER_SIZE` to 4096 bytes, which is also the largest message SensESP accepts, and the firmware does not compile with less.
 
@@ -296,7 +296,7 @@ pie showData title 16 MB flash layout (KB)
   "Core dump" : 64
 ```
 
-The single application partition is a conscious trade-off: two images of 8.4 MB do not fit in 16 MB, so over-the-air updates are sacrificed for language coverage. Building fewer voices restores OTA (see [Development notes](development#flash-layout-and-ota)).
+The single application partition is a conscious trade-off: two images of 8.4 MB do not fit in 16 MB, so over-the-air updates are sacrificed for language coverage. Building fewer voices restores OTA (see [Development notes](development.md#flash-layout-and-ota)).
 
 ## 10. Verification
 
@@ -334,5 +334,5 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 - **No acknowledgement on NMEA 2000.** The device is listen-only; transmitting PGN 126984 *Alert Response* would let the buttons act on bus-level equipment, at the price of claiming an address and certifying behaviour on the bus.
 - **A restart ends a snooze.** The device keeps the mutes that silenced a notification on the server in its flash memory. After a restart it does not know how long it was off, so it gives the notification its sound back as soon as it is connected, and the alarm is spoken again. It tries three times, in case the source itself has withdrawn the sound meanwhile.
 - **No delivery confirmation for audio.** A passive amplifier cannot report a broken speaker. A current-sense resistor or a microphone loop-back would close this gap on a future board revision.
-- **Translations can be wrong.** The checks on the answers of the [language model](translation) cover numbers, sides and safety terms, not the meaning of the whole sentence. A message whose value changes faster than the model answers is spoken in the original.
+- **Translations can be wrong.** The checks on the answers of the [language model](translation.md) cover numbers, sides and safety terms, not the meaning of the whole sentence. A message whose value changes faster than the model answers is spoken in the original.
 - **No standardised alert management.** The behaviour is inspired by, but not certified against, bridge alert management practice (IEC 62923). It is an aid to the watchkeeper, not a substitute for type-approved alarm systems.

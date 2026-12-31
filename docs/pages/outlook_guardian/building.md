@@ -83,7 +83,7 @@ If the upload cannot find or connect to the board, hold the **BOOT** button, pre
 
 Within about ten seconds of the restart, the speaker says **"Signal K Outlook Guardian active"**.
 
-If instead the on-board LED flashes red twice every second, the audio output failed to start. See [RGB LED](usage#rgb-led).
+If instead the on-board LED flashes red twice every second, the audio output failed to start. See [RGB LED](usage.md#rgb-led).
 
 To see what the device is doing, open the serial monitor with the *Serial Monitor* button (the plug) in the status bar, or:
 
@@ -97,7 +97,7 @@ If you hear nothing, check the amplifier wiring from step 1 and look in the log 
 
 ## Later firmware updates
 
-To update the firmware, repeat 2.5 to 2.7 with the board connected over USB. Over-the-air updates are **not available**: with all six languages the firmware does not fit twice in 16 MB of flash. [Development notes](development) explains how to get them back by building fewer languages.
+To update the firmware, repeat 2.5 to 2.7 with the board connected over USB. Over-the-air updates are **not available**: with all six languages the firmware does not fit twice in 16 MB of flash. [Development notes](development.md) explains how to get them back by building fewer languages.
 
 ## Building the test programs
 
@@ -110,4 +110,4 @@ custom_example = outlook_guardian
 
 For troubleshooting the hardware, you can set it to `max98357a_tone` (plays a chime, to test the amplifier), `picotts_shallow_water` (speaks a sentence every 15 seconds, without WiFi) or `picotts_app`.
 
-Next: [Step 3: Connect to WiFi and Signal K](first_start).
+Next: [Step 3: Connect to WiFi and Signal K](first_start.md).
