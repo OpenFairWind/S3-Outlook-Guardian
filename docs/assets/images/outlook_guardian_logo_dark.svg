@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 232" role="img" aria-label="Signal K Outlook Guardian">
+  <title>Signal K Outlook Guardian</title>
+  <path d="M100 4C130 24 165 32 194 32V112C194 170 150 208 100 228C50 208 6 170 6 112V32C35 32 70 24 100 4Z" fill="#003399"/>
+  <path d="M100 19C130 36 158 43 182 44V112C182 162 144 196 100 215C56 196 18 162 18 112V44C42 43 70 36 100 19Z" fill="none" stroke="#ffcc00" stroke-width="4"/>
+  <path d="M97 60H103V84H97ZM80 82H120L127 122H73Z" fill="#fff"/>
+  <circle cx="100" cy="57" r="8" fill="#ffcc00"/>
+  <path d="M86 90H97V102H84ZM103 90H114L116 102H103Z" fill="#003399"/>
+  <path d="M56 120L100 108L144 120Q140 148 124 163H118q-9 9 -18 0t-18 0H76Q60 148 56 120Z" fill="#fff" stroke="#003399" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M100 119V154" stroke="#003399" stroke-width="4" stroke-linecap="round"/>
+  <path d="M130 62A32 32 0 0 1 130 100M146 54A50 50 0 0 1 146 108M70 62A32 32 0 0 0 70 100M54 54A50 50 0 0 0 54 108" fill="none" stroke="#ffcc00" stroke-width="8" stroke-linecap="round"/>
+  <path d="M46 163q9 -9 18 0t18 0t18 0t18 0t18 0t18 0M64 181q9 -9 18 0t18 0t18 0t18 0" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
+  <path d="M 237.3 44.5 C 236 39.3 224.5 39.3 224.5 45.7 C 224.5 51.7 237.3 48.9 237.3 55.3 C 237.3 61.7 225.5 61.7 224.5 56.5 M 246.5 40.5 V 60.5 M 270.7 44.5 A 8 8 0 0 0 255.8 48.5 V 52.5 A 8 8 0 0 0 271.8 52.5 V 51.3 H 265 M 281 60.5 V 40.5 L 295.8 60.5 V 40.5 M 305 60.5 L 313.6 40.5 L 322.2 60.5 M 308.3 53.9 H 318.9 M 331.4 40.5 V 60.5 H 343 M 365.5 40.5 V 60.5 M 379.5 40.5 L 365.5 52.5 M 370.8 48.7 L 379.5 60.5" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 227.2 101.8 A 16.6 16.6 0 0 1 260.4 101.8 V 108.2 A 16.6 16.6 0 0 1 227.2 108.2 Z M 279.6 85.2 V 110.1 A 14.6 14.6 0 0 0 308.8 110.1 V 85.2 M 328 85.2 H 357.2 M 342.6 85.2 V 124.8 M 376.4 85.2 V 124.8 H 399.3 M 418.4 101.8 A 16.6 16.6 0 0 1 451.6 101.8 V 108.2 A 16.6 16.6 0 0 1 418.4 108.2 Z M 470.8 101.8 A 16.6 16.6 0 0 1 503.9 101.8 V 108.2 A 16.6 16.6 0 0 1 470.8 108.2 Z M 523.1 85.2 V 124.8 M 550.8 85.2 L 523.1 109 M 533.6 101.4 L 550.8 124.8" fill="none" stroke="#ffffff" stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 256.8 161.2 A 15.8 15.8 0 0 0 227.2 169.1 V 176.9 A 15.8 15.8 0 0 0 258.9 176.9 V 174.6 H 245.6 M 274.5 153.2 V 178.1 A 14.6 14.6 0 0 0 303.7 178.1 V 153.2 M 319.3 192.8 L 336.3 153.2 L 353.3 192.8 M 325.8 179.7 H 346.9 M 368.9 192.8 V 153.2 H 383.3 A 11.7 10.7 0 0 1 383.3 174.6 H 368.9 M 382.5 174.6 L 395 192.8 M 410.6 153.2 H 421.1 A 19.5 19.8 0 0 1 421.1 192.8 H 410.6 Z M 456.3 153.2 V 192.8 M 471.9 192.8 L 488.9 153.2 L 505.9 192.8 M 478.4 179.7 H 499.4 M 521.5 192.8 V 153.2 L 550.8 192.8 V 153.2" fill="none" stroke="#ffffff" stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
