@@ -5,12 +5,11 @@ The Outlook Guardian is a talking alarm annunciator for boats: an ESP32-S3 devic
 ![Outlook Guardian prototype: an ESP32-S3 board, the I2S amplifier and a speaker in a waterproof enclosure](docs/assets/images/outlook_guardian_prototype.jpg)
 
 * Speaks the message of every [Signal K](https://signalk.org) notification that is raised
-* Falls back to the NMEA 2000 alert messages (PGN 126983 and 126985) when the Signal K server is not connected (not supported on the current board, which uses Signal K only)
 * Announces that the connection to the Signal K server is lost
 * Shows the severity of the alarm on the on-board RGB LED, which flashes red if the audio output does not work; a daily spoken self-test reveals a broken speaker
 * Shows the IP address, the WiFi mode, the stream status and the latest notification on an optional SSD1306 OLED display
 * Two push buttons acknowledge and snooze the alarms, and tell the Signal K server so
-* The Signal K notification paths and the NMEA 2000 alert types to announce, and the welcome message, are chosen in the web interface
+* The Signal K notification paths to announce and the welcome message are chosen in the web interface
 * A spoken guide leads through the setup step by step, from joining the WiFi network to approving the device on the Signal K server
 * Six languages (US and UK English, Italian, German, Spanish, French) with a choice of voice, speed and volume in the web interface
 * Optionally translates the alarms into the language of the voice, and rewords them for clarity, with [any local or remote language model](docs/pages/outlook_guardian/translation.md) that has an OpenAI-compatible API, such as Ollama
@@ -18,12 +17,13 @@ The Outlook Guardian is a talking alarm annunciator for boats: an ESP32-S3 devic
 * Any number of devices can share a Signal K server
 * Speech is synthesized on the device with PicoTTS and played through a MAX98357A I2S amplifier; no internet connection is needed
 
+**NMEA 2000 is not supported on the current board:** Signal K is its only source of alarms. The firmware contains untested code that reads the NMEA 2000 alert messages (PGN 126983 and 126985) while the server is not connected, for a later board.
+
 It is built with SensESP, and this repository is a fork of [SignalK/SensESP](https://github.com/SignalK/SensESP) that adds the application and the drivers it needs.
 
 ```mermaid
 flowchart LR
   SK["Signal K server<br/>notifications.*"] -- WebSocket --> OG
-  N2K["NMEA 2000 bus<br/>PGN 126983/126985"] -- "CAN (fallback)" --> OG
   OG["Outlook Guardian<br/>alarm table + severity scheduler"] -- "PicoTTS, I2S" --> SPK(("Speaker"))
   OG --> LED(("RGB LED")) & OLED["OLED display"]
   BTN["Acknowledge / Snooze"] --> OG
@@ -35,14 +35,13 @@ flowchart LR
 
 * ESP32-S3-DevKitC-1 N16R8 (16 MB flash, 8 MB PSRAM)
 * MAX98357A I2S amplifier and a speaker
-* 3.3 V CAN transceiver for the NMEA 2000 bus
 * Two push buttons
 * SSD1306 128x64 I2C OLED display (optional)
 
 | Function | GPIO |
 |----------|------|
 | Amplifier LRC / BCLK / DIN | 4 / 5 / 6 |
-| CAN TX / RX | 17 / 18 |
+| CAN TX / RX, for a later board: leave free | 17 / 18 |
 | Acknowledge button | 15 |
 | Snooze button | 16 |
 | Display SDA / SCL | 8 / 9 |
@@ -104,7 +103,7 @@ Reference:
 
 * [System architecture](docs/pages/outlook_guardian/architecture.md) - layering, alarm life-cycle, source arbitration, speech scheduling, concurrency, resource budget and failure modes
 * [Translation](docs/pages/outlook_guardian/translation.md) - translating and rewording the alarms with a language model
-* [Alarm sources](docs/pages/outlook_guardian/alarm_sources.md) - how Signal K notifications and NMEA 2000 alerts are handled
+* [Alarm sources](docs/pages/outlook_guardian/alarm_sources.md) - how Signal K notifications are handled, and NMEA 2000 alerts on a later board
 * [Signal K plugin](docs/pages/outlook_guardian/signalk_plugin.md) - web application, API for spoken messages and several devices on one server
 * [Development notes](docs/pages/outlook_guardian/development.md) - code structure, tests, languages and flash layout
 
@@ -122,7 +121,7 @@ cd signalk-plugin && npm test
 
 ## Status
 
-The firmware builds, flashes and starts on the board, and its decision logic passes the host unit tests. The audio output, the handling of live Signal K notifications and the reception of NMEA 2000 alerts have not yet been tested against real equipment. The Signal K plugin has been tested on Signal K server 2.38.2 with simulated devices, not yet with a real one.
+The firmware builds, flashes and starts on the board, and its decision logic passes the host unit tests. The audio output and the handling of live Signal K notifications have not yet been tested systematically against real equipment. The NMEA 2000 code has not been tested. The Signal K plugin has been tested on Signal K server 2.38.2 with simulated devices, not yet with a real one.
 
 ## License
 
