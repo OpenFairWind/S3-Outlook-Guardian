@@ -542,6 +542,28 @@ void test_accepts_good_answers(void) {
                            "Feuer im Maschinenraum.", "de-DE"));
 }
 
+// "Insufficient" is "low", but neither "high" nor a limit.
+void test_insufficient_is_low(void) {
+  TEST_ASSERT_TRUE(accepts("Low oil pressure",
+                           "Pressione dell'olio insufficiente.", "it-IT"));
+  TEST_ASSERT_TRUE(accepts("Low oil pressure",
+                           "Pression d'huile insuffisante.", "fr-FR"));
+  TEST_ASSERT_TRUE(accepts("Low oil pressure",
+                           "Presión de aceite insuficiente.", "es-ES"));
+  TEST_ASSERT_TRUE(accepts("Low oil pressure", "Unzureichender Öldruck.",
+                           "de-DE"));
+  TEST_ASSERT_FALSE(accepts("High oil pressure",
+                            "Pressione dell'olio insufficiente.", "it-IT"));
+  TEST_ASSERT_FALSE(accepts("Pressione olio insufficiente",
+                            "High oil pressure.", "en-US"));
+  TEST_ASSERT_FALSE(accepts("Oil pressure below 2 bar",
+                            "Pressione dell'olio insufficiente, 2 bar.",
+                            "it-IT"));
+  TEST_ASSERT_TRUE(accepts("Oil pressure below 2 bar",
+                           "Pressione dell'olio insufficiente, sotto i 2 bar.",
+                           "it-IT"));
+}
+
 // The tests of the Signal K plugin start with "Test: ", which must be heard.
 void test_a_test_stays_a_test(void) {
   for (const char* message :
@@ -642,6 +664,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_numbers);
   RUN_TEST(test_rejects_wrong_answers);
   RUN_TEST(test_accepts_good_answers);
+  RUN_TEST(test_insufficient_is_low);
   RUN_TEST(test_a_test_stays_a_test);
   RUN_TEST(test_rejects_ramblings);
   RUN_TEST(test_holds_back);

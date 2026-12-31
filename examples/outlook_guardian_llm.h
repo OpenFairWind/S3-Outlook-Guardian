@@ -1453,10 +1453,16 @@ inline bool llm_same_trend(const std::string& source,
       "bajo|bas|inférieur*|faible*|sous|dessous|au-dessous|scaric*|leer|entladen|"
       "descargad*|déchargé*|moins de|menos de|"
       "meno di|weniger als";
+  // "Low", but not "below": "insufficient, 2 bar" does not tell that the 2 bar
+  // are the limit.
+  const char* const lacking =
+      "insufficient*|insuffisant*|insuficiente*|unzureichend*";
   const bool source_up = llm_contains(source, up);
-  const bool source_down = llm_contains(source, down);
+  const bool source_low =
+      llm_contains(source, down) || llm_contains(source, lacking);
   const bool answer_up = llm_contains(answer, up);
   const bool answer_down = llm_contains(answer, down);
+  const bool answer_low = answer_down || llm_contains(answer, lacking);
   // Nor may a reading become the limit: "1.8 m is less than 2.5 m" is not
   // "below 1.8 m".
   const std::set<std::string> limits = llm_limits(source);
@@ -1473,11 +1479,11 @@ inline bool llm_same_trend(const std::string& source,
   }
   // "High temperature" is an alarm, "temperature" is not.
   if ((llm_contains(source, "high") && !answer_up) ||
-      (llm_contains(source, "low") && !answer_down)) {
+      (llm_contains(source, "low") && !answer_low)) {
     return false;
   }
-  return !(source_up && !source_down && answer_down && !answer_up) &&
-         !(source_down && !source_up && answer_up && !answer_down);
+  return !(source_up && !source_low && answer_low && !answer_up) &&
+         !(source_low && !source_up && answer_up && !answer_low);
 }
 
 // What to give to the voice: a translation or, with `original`, a notification
