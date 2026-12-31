@@ -555,21 +555,7 @@ class AlarmLed : public BaseSystemStatusLed {
  protected:
   // Called every few milliseconds by the base class.
   void show() override {
-    uint32_t color = 0x000000;
-    switch (severity_) {
-      case Severity::kAlert:
-        color = 0x0000ff;
-        break;
-      case Severity::kWarn:
-        color = 0xffa000;
-        break;
-      case Severity::kAlarm:
-      case Severity::kEmergency:
-        color = 0xff0000;
-        break;
-      default:
-        break;
-    }
+    uint32_t color = outlook_guardian::severity_color(severity_);
     const uint32_t half_period_ms =
         severity_ == Severity::kEmergency ? 125 : 500;
     if (blinking_ && (millis() / half_period_ms) % 2 == 1) {
@@ -996,12 +982,16 @@ struct Alarm {
   // Whether what is spoken is a sentence of llm_phrase().
   bool phrase = false;
 
-  // What to give to the voice for the language: without abbreviations.
+  // What to give to the voice for the language: the state, and the message
+  // without abbreviations.
   String speech(const String& language) const {
     const bool original = !translated || rejection.length() > 0;
-    return outlook_guardian::llm_speakable(
-               (original ? plain : translation).c_str(), language.c_str(),
-               original)
+    const std::string sentence = outlook_guardian::llm_speakable(
+        (original ? plain : translation).c_str(), language.c_str(), original);
+    // An NMEA 2000 alert has its own words for it, as in "Technical warning".
+    return (from_signalk ? outlook_guardian::llm_with_state(severity, sentence,
+                                                            language.c_str())
+                         : sentence)
         .c_str();
   }
   bool is_audible() const {
@@ -1015,6 +1005,35 @@ struct Alarm {
 
 // Keyed by the Signal K path, or by "n2k:" and the NMEA 2000 alert identity.
 std::map<String, Alarm> alarms;
+
+// The alarms that have cleared before they were spoken, which are spoken all
+// the same, and are listed until some time after that.
+struct ClearedAlarm {
+  Alarm alarm;
+  uint32_t cleared_at_ms = 0;
+};
+std::map<String, ClearedAlarm> cleared_alarms;
+
+// The alarm being spoken, and what is left to speak of it
+String spoken_alarm_key;
+std::deque<String> spoken_alarm_pieces;
+
+// Remove an alarm whose condition is over.
+void clear_alarm(const String& key) {
+  const auto it = alarms.find(key);
+  if (it == alarms.end()) {
+    return;
+  }
+  const Alarm& alarm = it->second;
+  if (alarm.plain.length() > 0 &&
+      outlook_guardian::speaks_after_clearing(alarm.spoken, alarm.is_pending(),
+                                              alarm.is_audible()) &&
+      (cleared_alarms.size() < kMaxAlarms || cleared_alarms.count(key) > 0)) {
+    ESP_LOGI(__FILENAME__, "%s has cleared before it was spoken", key.c_str());
+    cleared_alarms[key] = {alarm, millis()};
+  }
+  alarms.erase(it);
+}
 
 // The latest notification received, kept for the display after it clears.
 struct LatestNotification {
@@ -1168,6 +1187,16 @@ void raise_alarm(const String& key, bool from_signalk, Severity severity,
       it->second = snoozed->second;
       snoozed_offline.erase(snoozed);
     }
+    const auto cleared = cleared_alarms.find(key);
+    if (cleared != cleared_alarms.end()) {
+      // One that comes and goes must not wait for its translation over and
+      // over again. If it has been spoken, it is a new one.
+      if (!cleared->second.alarm.spoken ||
+          (key == spoken_alarm_key && !spoken_alarm_pieces.empty())) {
+        it->second = cleared->second.alarm;
+      }
+      cleared_alarms.erase(cleared);
+    }
   }
   Alarm& alarm = it->second;
   bool changed = alarm.severity != severity;
@@ -1251,6 +1280,7 @@ void put_notification_method(const String& path, const String& method) {
 // Acknowledge button: the pending alarms stay on the LED but are no longer
 // spoken.
 void acknowledge_alarms() {
+  cleared_alarms.clear();
   for (auto& [key, alarm] : alarms) {
     if (alarm.is_acknowledged()) {
       continue;
@@ -1284,6 +1314,7 @@ uint32_t mute_alarm(const String& key, Alarm& alarm) {
 
 // Snooze button: mute all the pending alarms.
 void snooze_alarms() {
+  cleared_alarms.clear();
   for (auto& [key, alarm] : alarms) {
     if (alarm.is_pending()) {
       mute_alarm(key, alarm);
@@ -1294,6 +1325,16 @@ void snooze_alarms() {
 // Get the alarms translated, the most severe first. Call before
 // process_alarms(), which speaks them.
 void process_translations() {
+  // All that may have to be spoken
+  std::vector<Alarm*> candidates;
+  for (auto& [key, alarm] : alarms) {
+    candidates.push_back(&alarm);
+  }
+  for (auto& [key, cleared] : cleared_alarms) {
+    if (!cleared.alarm.spoken) {
+      candidates.push_back(&cleared.alarm);
+    }
+  }
   TranslationJob* finished = nullptr;
   if (translation.busy &&
       xQueueReceive(translation_results, &finished, 0) == pdTRUE) {
@@ -1301,12 +1342,13 @@ void process_translations() {
     finish_translation(*job);
   }
   if (update_translation_settings()) {
-    for (auto& [key, alarm] : alarms) {
-      alarm.translated = false;
+    for (Alarm* alarm : candidates) {
+      alarm->translated = false;
     }
   }
   // What there are proven words for does not need the language model.
-  for (auto& [key, alarm] : alarms) {
+  for (Alarm* candidate : candidates) {
+    Alarm& alarm = *candidate;
     if (alarm.translated || !alarm.is_pending() || !alarm.is_audible()) {
       continue;
     }
@@ -1324,7 +1366,8 @@ void process_translations() {
   }
 
   const Alarm* next = nullptr;
-  for (auto& [key, alarm] : alarms) {
+  for (Alarm* candidate : candidates) {
+    Alarm& alarm = *candidate;
     if (alarm.translated || !alarm.is_pending() || !alarm.is_audible() ||
         alarm.plain.length() == 0 ||
         alarm.plain.length() > kMaxTranslatedBytes) {
@@ -1359,10 +1402,6 @@ void process_translations() {
   }
 }
 
-// The alarm being spoken, and what is left to speak of it
-String spoken_alarm_key;
-std::deque<String> spoken_alarm_pieces;
-
 // Speak the next piece of the alarm being spoken, unless it has been answered
 // or `next`, the alarm that is due, is more severe. Returns false if there is
 // nothing more to speak of it.
@@ -1370,20 +1409,27 @@ bool continue_alarm(const Alarm* next, uint32_t now) {
   if (spoken_alarm_pieces.empty()) {
     return false;
   }
+  Alarm* alarm = nullptr;
   const auto it = alarms.find(spoken_alarm_key);
+  const auto cleared = cleared_alarms.find(spoken_alarm_key);
+  if (it != alarms.end()) {
+    alarm = &it->second;
+  } else if (cleared != cleared_alarms.end()) {
+    alarm = &cleared->second.alarm;
+  }
   // A changed alarm is marked as not spoken, to start over.
-  const bool due = it != alarms.end() && it->second.spoken &&
-                   it->second.is_pending() && it->second.is_audible();
+  const bool due = alarm != nullptr && alarm->spoken && alarm->is_pending() &&
+                   alarm->is_audible();
   if (!outlook_guardian::continues_alarm(
-          due, due ? it->second.severity : Severity::kNone,
+          due, due ? alarm->severity : Severity::kNone,
           next != nullptr ? next->severity : Severity::kNone)) {
     if (due) {
-      it->second.spoken = false;  // Interrupted: speak it again from the start
+      alarm->spoken = false;  // Interrupted: speak it again from the start
     }
     spoken_alarm_pieces.clear();
     return false;
   }
-  it->second.spoken_at_ms = now;
+  alarm->spoken_at_ms = now;
   say(spoken_alarm_pieces.front());
   spoken_alarm_pieces.pop_front();
   return true;
@@ -1412,21 +1458,14 @@ void record_announcement(const String& key, Alarm& alarm) {
 void process_alarms() {
   const uint32_t now = millis();
   const uint32_t repeat_interval_ms = config->repeat_interval_ms();
-  const bool can_translate = translation_available();
+  // While the server fails it is tried again, but nobody waits for it.
+  const bool can_translate = translation_available() && !translation.failed;
   Alarm* next = nullptr;
   const String* next_key = nullptr;
   Severity led_severity = Severity::kNone;
   bool pending = false;
 
-  for (auto& [key, alarm] : alarms) {
-    if (alarm.snoozed && now - alarm.snoozed_at_ms > alarm.snooze_ms) {
-      restore_notification_method(key, alarm, alarm.remote_acknowledged);
-      alarm.snoozed = false;
-      alarm.spoken = false;
-    }
-    led_severity = max(led_severity, alarm.severity);
-    pending = pending || alarm.is_pending();
-
+  const auto consider = [&](const String& key, Alarm& alarm) {
     if (!alarm.is_pending() || !alarm.is_audible() ||
         alarm.message.length() == 0 ||
         !outlook_guardian::speech_due(alarm.spoken, alarm.spoken_at_ms,
@@ -1435,7 +1474,7 @@ void process_alarms() {
             can_translate && alarm.plain.length() <= kMaxTranslatedBytes,
             alarm.translated, alarm.spoken, alarm.raised_at_ms,
             translation_config->max_wait_ms(), now)) {
-      continue;
+      return;
     }
     // The most severe first, then the one that has waited the longest.
     if (next == nullptr ||
@@ -1445,6 +1484,30 @@ void process_alarms() {
       next = &alarm;
       next_key = &key;
     }
+  };
+
+  for (auto& [key, alarm] : alarms) {
+    if (alarm.snoozed && now - alarm.snoozed_at_ms > alarm.snooze_ms) {
+      restore_notification_method(key, alarm, alarm.remote_acknowledged);
+      alarm.snoozed = false;
+      alarm.spoken = false;
+    }
+    led_severity = max(led_severity, alarm.severity);
+    pending = pending || alarm.is_pending();
+    consider(key, alarm);
+  }
+  for (auto it = cleared_alarms.begin(); it != cleared_alarms.end();) {
+    const bool speaking =
+        it->first == spoken_alarm_key && !spoken_alarm_pieces.empty();
+    if (!speaking && outlook_guardian::cleared_alarm_expired(
+                         it->second.cleared_at_ms, now)) {
+      it = cleared_alarms.erase(it);
+      continue;
+    }
+    if (!it->second.alarm.spoken) {  // Only once
+      consider(it->first, it->second.alarm);
+    }
+    ++it;
   }
 
   alarm_led->set_alarm(led_severity, pending);
@@ -1671,7 +1734,7 @@ void handle_sk_notification(const String& path, JsonVariantConst value) {
       outlook_guardian::signalk_state_severity(value["state"] | "");
   if (severity == Severity::kNone) {
     // Removed (null value), or back to "normal" or "nominal".
-    alarms.erase(path);
+    clear_alarm(path);
     snoozed_offline.erase(path);
     return;
   }
@@ -1915,7 +1978,7 @@ void handle_n2k_alert(const tN2kMsg& msg) {
   if (!outlook_guardian::n2k_alert_state_raised(state)) {
     // Cleared: forget it so that it is announced again the next time.
     n2k_alerts.erase(key);
-    alarms.erase(key);
+    clear_alarm(key);
     return;
   }
   N2kAlert* alert = find_n2k_alert(key);
@@ -2429,6 +2492,18 @@ void publish_alarms() {
       fill_notification(item.to<JsonObject>(), alarm.from_signalk, key,
                         alarm.severity, alarm_status(alarm), alarm.message,
                         alarm.announced);
+      items.emplace_back();
+      serializeJson(item, items.back());
+    }
+    // The web application learns from these what was said after all.
+    for (const auto& [key, cleared] : cleared_alarms) {
+      if (cleared.alarm.announced.text.length() == 0) {
+        continue;
+      }
+      JsonDocument item;
+      fill_notification(item.to<JsonObject>(), cleared.alarm.from_signalk, key,
+                        cleared.alarm.severity, "CLEARED",
+                        cleared.alarm.message, cleared.alarm.announced);
       items.emplace_back();
       serializeJson(item, items.back());
     }

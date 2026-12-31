@@ -33,7 +33,7 @@ The devices and the plugin only talk through Signal K. Each device has four path
 | Path | Content |
 |------|---------|
 | `outlookGuardian.<id>.status` | The state of the device. Sent within about a second of a change, and at least every 15 seconds. |
-| `outlookGuardian.<id>.alarms` | All the alarms raised on the device, in pages. Sent when they change, and at least every 15 seconds. |
+| `outlookGuardian.<id>.alarms` | All the alarms raised on the device, in pages. Also, for 30 seconds and as `CLEARED`, those spoken only after they had cleared. Sent when they change, and at least every 15 seconds. |
 | `outlookGuardian.<id>.message` | What became of the latest message. A PUT on this path speaks a message. |
 | `outlookGuardian.<id>.mute` | The latest notification muted this way, and for how long. A PUT on this path mutes a notification. |
 
@@ -108,7 +108,7 @@ With a [language model](translation) set up on the device, what is spoken is not
 - **Received**: the message of the notification, unchanged.
 - **Spoken in** the language set on the device: the sentence given to the voice, translated and reworded by the language model.
 
-An alarm for which the device has a [fixed sentence](translation#fixed-sentences-for-the-greatest-dangers) says *In fixed words for this kind of alarm*. If the original was spoken instead, it says *Spoken with the voice for* that language, and the line below the sentence tells why:
+An alarm for which the device has a [fixed sentence](translation#fixed-sentences) says *In fixed words for this kind of alarm*. If the original was spoken instead, it says *Spoken with the voice for* that language, and the line below the sentence tells why:
 
 | Line | Meaning |
 |------|---------|
@@ -118,7 +118,7 @@ An alarm for which the device has a [fixed sentence](translation#fixed-sentences
 | *the translation was not ready in time* | The time limit was over. The translation follows once it is there. |
 | *too long to translate* | The message has more than 1000 bytes |
 
-It is the latest announcement that is shown, from the moment it starts: a translation that comes late replaces the original. *Not spoken yet* means that the alarm waits for its translation or its turn; one that was acknowledged, muted or cleared before that is *Not spoken*. Both texts are cut after about 200 bytes, although the device speaks all of it. Firmware that does not report what it speaks shows only what was received.
+It is the latest announcement that is shown, from the moment it starts: a translation that comes late replaces the original. *Not spoken yet* means that the alarm waits for its translation or its turn; one that was acknowledged or muted before that is *Not spoken*. One that clears before that is still spoken once. Both texts are cut after about 200 bytes, although the device speaks all of it. Firmware that does not report what it speaks shows only what was received.
 
 ### Acknowledge and mute
 
@@ -239,7 +239,7 @@ The messages are kept in memory and forgotten when the server restarts.
 }
 ```
 
-`spoken` is what the device has last said about the notification: `null` if nothing yet, and missing if its firmware does not tell. `text` is what the voice was given, without abbreviations. `translation` is `translated`, `phrase` for a [fixed sentence](translation#fixed-sentences-for-the-greatest-dangers), or, if `text` is the original, the reason: `off`, `rejected`, `failed`, `late` or `too long`. With `rejected`, `reason` tells what was wrong with the translation.
+`spoken` is what the device has last said about the notification: `null` if nothing yet, and missing if its firmware does not tell. `text` is what the voice was given, without abbreviations. `translation` is `translated`, `phrase` for a [fixed sentence](translation#fixed-sentences), or, if `text` is the original, the reason: `off`, `rejected`, `failed`, `late` or `too long`. With `rejected`, `reason` tells what was wrong with the translation.
 
 `current` tells whether the notification is still raised. The `status` is `ACTIVE`, `SNOOZED`, `SILENCED`, `ACK`, `CLEARED` or `REPLACED`. After a request to acknowledge or mute, it follows within about a second, when the device has reported it. A request that no longer fits the notification, because it has cleared or changed meanwhile, is answered with status 409. Muting also fails with 409 if the firmware of the device is too old, with 502 if the device does not confirm, and with 503 if it is offline. `mutedUntil` tells when the sound of a notification muted through the API comes back. `visualOnly` is `true` if a notification is `SILENCED` because it asks for no sound, and missing otherwise.
 

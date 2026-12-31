@@ -10,6 +10,7 @@
   --alert: light-dark(#1f5fc4, #7eb0ff);
   --warn: light-dark(#8a5a00, #ffc24b);
   --alarm: light-dark(#bd1e1e, #ff8080);
+  --emergency: light-dark(#a3159b, #ff8af5);
 }
 * { box-sizing: border-box; }
 body {
@@ -49,7 +50,8 @@ h2 { font-size: 1.1rem; margin: 0; overflow-wrap: anywhere; }
 .normal { color: var(--normal); }
 .alert { color: var(--alert); }
 .warn { color: var(--warn); }
-.alarm, .emergency, .failed, .rejected { color: var(--alarm); }
+.alarm, .failed, .rejected { color: var(--alarm); }
+.emergency { color: var(--emergency); }
 .quiet { margin: 0; color: var(--muted); }
 .current { display: grid; gap: 8px; margin-top: 12px; }
 .current > .quiet { border: 1px dashed var(--line); border-radius: 10px; padding: 12px; }
@@ -62,7 +64,8 @@ h2 { font-size: 1.1rem; margin: 0; overflow-wrap: anywhere; }
   overflow-wrap: anywhere;
 }
 .notification.warn { --severity: var(--warn); }
-.notification.alarm, .notification.emergency { --severity: var(--alarm); }
+.notification.alarm { --severity: var(--alarm); }
+.notification.emergency { --severity: var(--emergency); }
 .notification.active { background: var(--severity); color: light-dark(#fff, #0d151b); }
 .notification .message { margin: 4px 0; font-size: 1.3rem; font-weight: 700; line-height: 1.25; }
 .notification.handled .message, .notification.handled .spoken p, .notification.handled small { color: var(--text); }

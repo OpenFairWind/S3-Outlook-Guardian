@@ -19,10 +19,13 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <set>
 #include <string>
 #include <vector>
+
+#include "outlook_guardian_logic.h"
 
 namespace outlook_guardian {
 
@@ -1825,6 +1828,57 @@ inline std::string llm_phrase(std::string plain, const std::string& language) {
                : "";
   }
 
+  std::string bare = lower;
+  while (!bare.empty() && (bare.back() == '.' || bare.back() == ' ')) {
+    bare.pop_back();
+  }
+  if (bare == "next point perpendicular has been passed") {
+    static const char* const kWords[] = {
+        "The next waypoint has been passed abeam.",
+        "Superato il traverso del prossimo punto di rotta.",
+        "Der nächste Wegpunkt wurde querab passiert.",
+        "Se ha pasado el través del siguiente punto de ruta.",
+        "Le travers du prochain point de route est dépassé."};
+    return say(kWords[column]);
+  }
+  if (bare == "bilge pump running" || bare == "bilge pump on") {
+    static const char* const kWords[] = {
+        "Bilge pump running.", "Pompa di sentina in funzione.",
+        "Die Bilgepumpe läuft.", "Bomba de achique en marcha.",
+        "Pompe de cale en marche."};
+    return say(kWords[column]);
+  }
+  if (llm_matches(bare, {"house bank below ", ""}, values) ||
+      llm_matches(bare, {"house battery below ", ""}, values)) {
+    // As received: the case of a unit matters
+    const std::string value =
+        plain.substr(bare.size() - values[0].size(), values[0].size());
+    const bool percent = value.back() == '%';
+    const std::string number =
+        percent ? llm_trim(value.substr(0, value.size() - 1)) : "";
+    if (percent ? number.empty() || number.find_first_not_of(
+                                        "0123456789.") != std::string::npos
+                : !is_quantity(value) || value.back() != 'V') {
+      return "";
+    }
+    static const char* const kWords[][2] = {
+        {"House battery below {}.", "House battery below {}."},
+        {"Batteria servizi sotto {}.", "Batteria servizi sotto il {}."},
+        {"Bordnetzbatterie unter {}.", "Bordnetzbatterie unter {}."},
+        {"Batería de servicio por debajo de {}.",
+         "Batería de servicio por debajo del {}."},
+        {"Batterie de service en dessous de {}.",
+         "Batterie de service en dessous de {}."}};
+    std::string words = llm_fill(kWords[column][percent ? 1 : 0], {value});
+    const bool vowel = number == "8" || number == "11" ||
+                       (number.size() == 2 && number[0] == '8');
+    if (percent && vowel &&
+        column == static_cast<size_t>(LlmLanguage::kItalian)) {
+      words.replace(words.find("il "), 3, "l'");  // "sotto l'80 per cento"
+    }
+    return say(words);
+  }
+
   if (llm_matches(plain, {"Collision risk: ", ", CPA ", " in ", ""}, values) &&
       is_quantity(values[1]) && is_quantity(values[2])) {
     static const char* const kWords[] = {
@@ -1848,6 +1902,68 @@ inline std::string llm_phrase(std::string plain, const std::string& language) {
     return say(llm_fill(kWords[column], values));
   }
   return "";
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// State
+
+// Put the state of a notification in front of what is spoken of it, as in
+// "Warning: bilge pump running." A state the sentence starts with already gives
+// way to it: it may be another one, or in another language.
+inline std::string llm_with_state(Severity severity, std::string sentence,
+                                  const std::string& language) {
+  if (severity == Severity::kNone || llm_trim(sentence).empty()) {
+    return sentence;
+  }
+  // Alert, warning, alarm, emergency
+  static const char* const kStates[][4] = {
+      {"Alert", "Warning", "Alarm", "Emergency"},
+      {"Avviso", "Attenzione", "Allarme", "Emergenza"},
+      {"Hinweis", "Achtung", "Alarm", "Notfall"},
+      {"Aviso", "Atención", "Alarma", "Emergencia"},
+      {"Avis", "Attention", "Alarme", "Urgence"}};
+  static const char* const kOthers[] = {
+      "emergency alarm", "caution", "notice", "allarme di emergenza",
+      "avvertimento", "avvertenza", "notfallalarm", "warnung", "meldung",
+      "vorsicht", "alarma de emergencia", "advertencia", "alerta",
+      "alarme d'urgence", "avertissement", "alerte"};
+  sentence = llm_trim(sentence);
+  const std::string lower = llm_lower(sentence);
+  const auto strip = [&](const std::string& state) {
+    if (lower.compare(0, state.size(), state) != 0) {
+      return false;
+    }
+    size_t at = lower.find_first_not_of(' ', state.size());
+    if (at == std::string::npos || std::strchr(":.!", lower[at]) == nullptr) {
+      return false;  // A part of the sentence, as in "Alarm system off"
+    }
+    at = lower.find_first_not_of(" :.!", at);
+    if (at == std::string::npos) {
+      return false;  // There is nothing else
+    }
+    sentence = sentence.substr(at);
+    return true;
+  };
+  bool stripped = false;
+  for (const auto& states : kStates) {
+    for (const char* state : states) {
+      stripped = stripped || strip(llm_lower(state));
+    }
+  }
+  for (const char* state : kOthers) {
+    stripped = stripped || strip(state);
+  }
+
+  const LlmLanguage spoken = llm_language(language);
+  // Not a noun in German, nor an abbreviation or a name in capitals
+  if (spoken != LlmLanguage::kGerman && sentence.size() > 1 &&
+      sentence[0] >= 'A' && sentence[0] <= 'Z' &&
+      (sentence[1] == ' ' || (sentence[1] >= 'a' && sentence[1] <= 'z'))) {
+    sentence[0] += 'a' - 'A';
+  }
+  return std::string(kStates[static_cast<size_t>(spoken)]
+                            [static_cast<size_t>(severity) - 1]) +
+         (spoken == LlmLanguage::kFrench ? " : " : ": ") + sentence;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

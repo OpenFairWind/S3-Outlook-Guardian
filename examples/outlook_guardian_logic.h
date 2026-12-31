@@ -29,7 +29,7 @@ inline Severity signalk_state_severity(const std::string& state) {
   if (state == "alert") {
     return Severity::kAlert;
   }
-  if (state == "warn") {
+  if (state == "warn" || state == "warning") {
     return Severity::kWarn;
   }
   if (state == "alarm") {
@@ -41,12 +41,44 @@ inline Severity signalk_state_severity(const std::string& state) {
   return Severity::kNone;
 }
 
+// The color of the LED for a severity, as 0xRRGGBB. Each has its own: once an
+// alarm is acknowledged, the LED no longer blinks and only the color is left.
+inline uint32_t severity_color(Severity severity) {
+  switch (severity) {
+    case Severity::kAlert:
+      return 0x0000ff;  // Blue
+    case Severity::kWarn:
+      return 0xffa000;  // Yellow
+    case Severity::kAlarm:
+      return 0xff0000;  // Red
+    case Severity::kEmergency:
+      return 0xff00ff;  // Magenta
+    default:
+      return 0x000000;
+  }
+}
+
 // Whether to speak a notification that asks for no sound, if the user wants to
 // hear those as well. Not one that has been silenced: `silenced` if the server
 // says so, `had_sound` if it asked for sound before, and so somebody has taken
 // that away, on this device or on another one.
 inline bool speaks_without_sound(bool enabled, bool silenced, bool had_sound) {
   return enabled && !silenced && !had_sound;
+}
+
+// How long after an alarm has cleared it can still be spoken, and is listed.
+// Later than that it would be taken for a new one.
+constexpr uint32_t kClearedAlarmMs = 30000;
+
+// Whether to still speak an alarm that has just cleared: one that was so brief
+// that it cleared while it waited for its translation or its turn. Not if
+// somebody has answered it, or if it was not to sound.
+inline bool speaks_after_clearing(bool spoken, bool pending, bool audible) {
+  return !spoken && pending && audible;
+}
+
+inline bool cleared_alarm_expired(uint32_t cleared_at_ms, uint32_t now_ms) {
+  return now_ms - cleared_at_ms > kClearedAlarmMs;
 }
 
 // What to do about a mute that has taken the sound from a notification on the

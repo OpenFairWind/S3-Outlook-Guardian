@@ -25,6 +25,7 @@ void tearDown(void) {}
 void test_signalk_states(void) {
   TEST_ASSERT_TRUE(signalk_state_severity("alert") == Severity::kAlert);
   TEST_ASSERT_TRUE(signalk_state_severity("warn") == Severity::kWarn);
+  TEST_ASSERT_TRUE(signalk_state_severity("warning") == Severity::kWarn);
   TEST_ASSERT_TRUE(signalk_state_severity("alarm") == Severity::kAlarm);
   TEST_ASSERT_TRUE(signalk_state_severity("emergency") ==
                    Severity::kEmergency);
@@ -32,6 +33,18 @@ void test_signalk_states(void) {
   TEST_ASSERT_TRUE(signalk_state_severity("nominal") == Severity::kNone);
   TEST_ASSERT_TRUE(signalk_state_severity("") == Severity::kNone);
   TEST_ASSERT_TRUE(signalk_state_severity("ALARM") == Severity::kNone);
+}
+
+void test_each_severity_has_its_color(void) {
+  const Severity severities[] = {Severity::kNone, Severity::kAlert,
+                                 Severity::kWarn, Severity::kAlarm,
+                                 Severity::kEmergency};
+  for (const Severity a : severities) {
+    for (const Severity b : severities) {
+      TEST_ASSERT_EQUAL(a == b, severity_color(a) == severity_color(b));
+    }
+  }
+  TEST_ASSERT_EQUAL_HEX32(0, severity_color(Severity::kNone));
 }
 
 void test_severity_is_ordered(void) {
@@ -347,9 +360,23 @@ void test_speaks_without_sound(void) {
   TEST_ASSERT_FALSE(speaks_without_sound(true, false, true));
 }
 
+void test_speaks_after_clearing(void) {
+  TEST_ASSERT_TRUE(speaks_after_clearing(false, true, true));
+  TEST_ASSERT_FALSE(speaks_after_clearing(true, true, true));
+  // Acknowledged or muted, and without sound
+  TEST_ASSERT_FALSE(speaks_after_clearing(false, false, true));
+  TEST_ASSERT_FALSE(speaks_after_clearing(false, true, false));
+
+  TEST_ASSERT_FALSE(cleared_alarm_expired(1000, 1000 + kClearedAlarmMs));
+  TEST_ASSERT_TRUE(cleared_alarm_expired(1000, 1001 + kClearedAlarmMs));
+  // Across the wrap of millis()
+  TEST_ASSERT_FALSE(cleared_alarm_expired(0xffffff00u, 100));
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_signalk_states);
+  RUN_TEST(test_each_severity_has_its_color);
   RUN_TEST(test_severity_is_ordered);
   RUN_TEST(test_glob_exact);
   RUN_TEST(test_glob_wildcards);
@@ -381,5 +408,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_split_speech_keeps_characters_whole);
   RUN_TEST(test_saved_mute);
   RUN_TEST(test_speaks_without_sound);
+  RUN_TEST(test_speaks_after_clearing);
   return UNITY_END();
 }

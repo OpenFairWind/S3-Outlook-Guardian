@@ -121,7 +121,7 @@ The LED shows the most severe alarm currently raised.
 | Blue | Alert (Signal K) or caution (NMEA 2000) |
 | Yellow | Warning |
 | Red | Alarm |
-| Red, blinking fast | Emergency |
+| Magenta, blinking fast | Emergency |
 | Red, two short flashes every second | The audio output failed to start: the device cannot speak |
 
 The LED **blinks** while at least one alarm is waiting for a reaction, and is **steady** once all alarms have been acknowledged or snoozed. It goes off when the alarm conditions have cleared.
@@ -205,8 +205,10 @@ Open the **Status** page before connecting a computer to the USB port: reading t
 ## How alarms are spoken
 
 - The most severe alarm is spoken first.
-- A Signal K notification without a message is announced by its severity and its path, e.g. "Alarm. propulsion port oil pressure."
+- The [state](translation#the-state-comes-first) of a Signal K notification is spoken before its message, e.g. "Warning: bilge pump running."
+- A Signal K notification without a message is announced by its state and its path, e.g. "Alarm: propulsion port oil pressure."
 - An alarm is repeated at the configured interval until it clears or is acknowledged or snoozed.
+- An alarm that clears before its turn to be spoken comes is still spoken once, up to 30 seconds later.
 - A long alarm is spoken in pieces. A more severe alarm interrupts it between two pieces, and so do the buttons.
 - Several alarms take turns, one at a time. Among alarms of the same severity, a new alarm goes before a repeated one, and repeated ones go in the order they were last heard.
 - Up to 32 alarms are held at once. If more are raised, a new alarm replaces the least severe one, but only if it is more severe.

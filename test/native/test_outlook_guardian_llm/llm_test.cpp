@@ -180,6 +180,75 @@ void test_phrase_shoal(void) {
               llm_phrase("shoal ahead in 27 s, land", "it-IT"));
 }
 
+void test_with_state(void) {
+  const std::string pump = "Pompa di sentina in funzione.";
+  assert_text("Avviso: pompa di sentina in funzione.",
+              llm_with_state(Severity::kAlert, pump, "it-IT"));
+  assert_text("Attenzione: pompa di sentina in funzione.",
+              llm_with_state(Severity::kWarn, pump, "it-IT"));
+  assert_text("Allarme: pompa di sentina in funzione.",
+              llm_with_state(Severity::kAlarm, pump, "it-IT"));
+  assert_text("Emergenza: pompa di sentina in funzione.",
+              llm_with_state(Severity::kEmergency, pump, "it-IT"));
+  assert_text("Warning: bilge pump running.",
+              llm_with_state(Severity::kWarn, "Bilge pump running.", "en-GB"));
+  assert_text("Achtung: Untiefe voraus.",
+              llm_with_state(Severity::kWarn, "Untiefe voraus.", "de-DE"));
+  assert_text("Atención: bajo fondo.",
+              llm_with_state(Severity::kWarn, "Bajo fondo.", "es-ES"));
+  assert_text("Urgence : homme à la mer.",
+              llm_with_state(Severity::kEmergency, "Homme à la mer.", "fr-FR"));
+  assert_text("Allarme: GPS perso.",
+              llm_with_state(Severity::kAlarm, "GPS perso.", "it-IT"));
+
+  // Never twice, and never another one
+  assert_text("Allarme: secca a prua.",
+              llm_with_state(Severity::kAlarm, "Avviso: secca a prua.",
+                             "it-IT"));
+  assert_text("Attenzione: low oil pressure",
+              llm_with_state(Severity::kWarn, "WARNING! Low oil pressure",
+                             "it-IT"));
+  assert_text("Emergenza: propulsion port.",
+              llm_with_state(Severity::kEmergency,
+                             "Allarme di emergenza. propulsion port.", "it-IT"));
+  assert_text("Warning: alarm system off",
+              llm_with_state(Severity::kWarn, "Alarm system off", "en-US"));
+  assert_text("Alarm: alarm.",
+              llm_with_state(Severity::kAlarm, "Alarm.", "en-US"));
+  assert_text("", llm_with_state(Severity::kAlarm, "", "en-US"));
+}
+
+void test_phrase_common(void) {
+  const char* const passed = "Next Point perpendicular has been passed.";
+  assert_text("Superato il traverso del prossimo punto di rotta.",
+              phrase(passed, "it-IT"));
+  assert_text("The next waypoint has been passed abeam.",
+              phrase(passed, "en-US"));
+  assert_text("Pompa di sentina in funzione.",
+              phrase("Bilge pump running", "it-IT"));
+  assert_text("", phrase("Bilge pump running for 20 min", "it-IT"));
+
+  const char* const volts = "House bank below 12.4 V";
+  assert_text("Batteria servizi sotto 12,4 volt.", phrase(volts, "it-IT"));
+  assert_text("House battery below 12.4 volts.", phrase(volts, "en-GB"));
+  assert_text("Bordnetzbatterie unter 12,4 Volt.", phrase(volts, "de-DE"));
+  assert_text("Batería de servicio por debajo de 12,4 voltios.",
+              phrase(volts, "es-ES"));
+  assert_text("Batterie de service en dessous de 12,4 volts.",
+              phrase(volts, "fr-FR"));
+  const char* const percent = "House battery below 50 %";
+  assert_text("Batteria servizi sotto il 50 per cento.",
+              phrase(percent, "it-IT"));
+  assert_text("House battery below 50 percent.", phrase(percent, "en-US"));
+  assert_text("Batería de servicio por debajo del 50 por ciento.",
+              phrase(percent, "es-ES"));
+  assert_text("Batteria servizi sotto l'80 per cento.",
+              phrase("House battery below 80%", "it-IT"));
+  assert_text("", phrase("House battery below 12.4", "it-IT"));
+  assert_text("", phrase("House battery below 5 A", "it-IT"));
+  assert_text("", phrase("House battery below normal", "it-IT"));
+}
+
 void test_phrase_collision(void) {
   assert_text("Rischio di collisione con ANKIE: distanza minima di passaggio "
               "0,06 miglia nautiche tra 2 minuti.",
@@ -533,6 +602,8 @@ int main(int argc, char** argv) {
   RUN_TEST(test_plain_mmsi);
   RUN_TEST(test_phrase_shallow);
   RUN_TEST(test_phrase_shoal);
+  RUN_TEST(test_with_state);
+  RUN_TEST(test_phrase_common);
   RUN_TEST(test_phrase_collision);
   RUN_TEST(test_phrase_engine);
   RUN_TEST(test_phrase_none);

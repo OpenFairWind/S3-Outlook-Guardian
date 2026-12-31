@@ -68,7 +68,7 @@ Approve its access request on the Signal K server with read/write permission, th
 | Blue | Alert or caution |
 | Yellow | Warning |
 | Red | Alarm |
-| Red, blinking fast | Emergency |
+| Magenta, blinking fast | Emergency |
 
 The LED blinks until the alarms have been acknowledged or snoozed.
 

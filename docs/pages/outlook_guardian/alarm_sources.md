@@ -44,15 +44,15 @@ The device subscribes to `notifications.*` of the vessel, or to the paths set in
 
 | `state` | Treated as | LED |
 |---------|-----------|-----|
-| `emergency` | Emergency | Red, fast blink |
+| `emergency` | Emergency | Magenta, fast blink |
 | `alarm` | Alarm | Red |
-| `warn` | Warning | Yellow |
+| `warn` or `warning` | Warning | Yellow |
 | `alert` | Alert | Blue |
 | `normal`, `nominal`, or a null value | Cleared | Off |
 
 ### Message
 
-The `message` text is spoken as it is. A notification without a message is shown on the LED but not spoken.
+The `message` text is spoken after the [state](translation#the-state-comes-first), in plain words and, with a [language model](translation), in the language of the voice. A notification without a message is announced by its state and its path.
 
 ### Method
 
@@ -135,7 +135,7 @@ At most 32 alerts are tracked at once. When the table is full, a text still wait
 
 | Alert type | Treated as | LED |
 |------------|-----------|-----|
-| Emergency alarm | Emergency | Red, fast blink |
+| Emergency alarm | Emergency | Magenta, fast blink |
 | Alarm | Alarm | Red |
 | Warning | Warning | Yellow |
 | Caution | Alert | Blue |

@@ -29,9 +29,9 @@ If the sum starts with `land`, there is land instead of a shoal, and the device 
 
 This applies to a sum after a colon that ends in `→` and one of the statistics `μ`, `σ` and `P`. The whole text is on the display and in the web application. If only the calculation changes, the alarm is not announced anew, and stays acknowledged or muted.
 
-### Fixed sentences for the greatest dangers
+### Fixed sentences
 
-The device knows some dangerous notifications by their form. It says these in fixed words in every language of the voice, at once and without the language model, so also when the model cannot be reached:
+The device knows the most dangerous and some very common notifications by their form. It says these in fixed words in every language of the voice, at once and without the language model, so also when the model cannot be reached:
 
 | Notification | Spoken with `it-IT` |
 |--------------|---------------------|
@@ -40,8 +40,24 @@ The device knows some dangerous notifications by their form. It says these in fi
 | `shoal ahead in 27 s: land + …, P = > 99 %` | "Terra a prua tra 27 secondi. Probabilità superiore al 99 per cento." |
 | `ENG STBD HI TEMP 104C` | "Alta temperatura motore di dritta: 104 gradi Celsius." |
 | `Collision risk: ANKIE, CPA 0.06 NM in 2 min` | "Rischio di collisione con ANKIE: distanza minima di passaggio 0,06 miglia nautiche tra 2 minuti." |
+| `House bank below 12.4 V` | "Batteria servizi sotto 12,4 volt." |
+| `Bilge pump running` | "Pompa di sentina in funzione." |
+| `Next Point perpendicular has been passed.` | "Superato il traverso del prossimo punto di rotta." |
 
 In `SHALLOW`, the first number is the distance and the negative one the height of the bottom, so `-7 m` is a depth of 7 meters. For an engine, the side and the value may be missing, and it may be the temperature or the pressure, of the oil or not. An MMSI is not read out: such a vessel is "unnamed".
+
+### The state comes first
+
+A Signal K notification is spoken with its state in front, in the language of the voice, with or without a language model:
+
+| State | English | Italian | German | Spanish | French |
+|-------|---------|---------|--------|---------|--------|
+| `alert` | Alert | Avviso | Hinweis | Aviso | Avis |
+| `warn` | Warning | Attenzione | Achtung | Atención | Attention |
+| `alarm` | Alarm | Allarme | Alarm | Alarma | Alarme |
+| `emergency` | Emergency | Emergenza | Notfall | Emergencia | Urgence |
+
+So `Bilge pump running` in the state `warn` is "Attenzione: pompa di sentina in funzione." The tables on this page leave the state out. If the message starts with such a word itself, as in `Warning: …`, the state replaces it. An NMEA 2000 alert has [words of its own](alarm_sources#composing-the-sentence).
 
 ### No abbreviations
 
@@ -86,7 +102,7 @@ Open the **Translation** card on the **Configuration** page of the device's web 
 | Model | *(empty)* | The name of the model on that server, such as `translategemma:4b`. |
 | API key | *(empty)* | Sent as a bearer token. It is shown as `********` once saved, and forgotten when the server address changes. Use `https://` if you set a key: with `http://` it can be read on the network. |
 | Additional request parameters | `{"temperature":0}` | A JSON object added to every request. Empty it if the model refuses `temperature`. With some models and servers, `"reasoning_effort":"none"` turns the reasoning off. |
-| Speak the original if the translation takes longer than | 5 | In seconds, from 0 to 30. With 0 the original is spoken at once and the translation follows. |
+| Speak the original if the translation takes longer than | 5 | In seconds, from 0 to 30. With 0 the original is spoken at once and the translation follows. There is no wait while the server fails. |
 | Keep the model loaded | Off | Sends a very short request after every 4 minutes without one, so that a server on board does not unload the model. Leave it off for a server on the internet, which may charge for it. |
 
 The language is that of the voice, under **Speech and alarms**.

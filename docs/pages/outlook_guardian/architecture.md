@@ -187,6 +187,8 @@ flowchart TD
   G --> Z
 ```
 
+An alarm may be so brief that it clears while it waits for its translation or its turn. `clear_alarm()` then moves it to `cleared_alarms`, and it is spoken once, unless it was acknowledged or muted, by a button too. After 30 seconds it is dropped, because it would be taken for a new alarm. If it is raised again before it was spoken, it goes on waiting from where it was.
+
 A long alarm is spoken in pieces of at most 160 bytes, like the [messages](#messages). Between two pieces the scheduler drops the rest if the alarm has cleared, changed or been answered, or if a more severe alarm is due. The interrupted alarm is then spoken again from the start. An alarm of the same severity waits for the end of the current one.
 
 The order has two intended properties. Within a severity class it is a round-robin, so no alarm of that class is starved. Across classes it is a strict priority, so a persistent emergency *does* pre-empt lower classes indefinitely — the desired behaviour for an annunciator, where a lesser alarm must not interrupt the announcement of a greater one. All time comparisons use unsigned modular arithmetic on `millis()`, so the scheduler remains correct across the counter's wrap after 49.7 days of uptime, a realistic duration on a cruising vessel.
@@ -195,9 +197,9 @@ The order has two intended properties. Within a severity class it is a round-rob
 
 `llm_plain()` first takes [calculations](translation#calculations-are-not-read-out) out of the message, when the alarm is raised. The result, `plain`, is what is spoken without a translation, what the language model gets, and what decides whether a changed message is announced anew.
 
-With a [language model](translation) set up, `process_translations()` runs before the scheduler. It hands the most severe untranslated alarm to the translation task, one at a time, and keeps the last 32 results for alarms that come back. The scheduler holds an alarm that has never been spoken back until its translation is there, but for no longer than the configured time since it was raised; the time does not start again if the message changes meanwhile. After that, and whenever the server is known to be out of reach, the original is spoken. A translation that arrives later marks the alarm as not spoken, so that it is heard at once.
+With a [language model](translation) set up, `process_translations()` runs before the scheduler. It hands the most severe untranslated alarm to the translation task, one at a time, and keeps the last 32 results for alarms that come back. The scheduler holds an alarm that has never been spoken back until its translation is there, but for no longer than the configured time since it was raised; the time does not start again if the message changes meanwhile. After that, and from a failed request until one succeeds, the original is spoken. A translation that arrives later marks the alarm as not spoken, so that it is heard at once.
 
-`llm_accepts()` compares every answer with the notification before it is used. A rejected answer is remembered as "speak the original" and not asked for again. A failed request stops all requests, and all waiting, for a minute.
+`llm_accepts()` compares every answer with the notification before it is used. A rejected answer is remembered as "speak the original" and not asked for again. A failed request stops all requests for a minute. Nothing waits for a translation until one has succeeded again.
 
 ### Messages
 

@@ -77,12 +77,16 @@ const isEntry = (entry) =>
     (name) => typeof entry[name] === 'string'
   )
 
+/** The state of a value on the server, in the spelling the device reports */
+const stateOf = (value) =>
+  value?.state === 'warning' ? 'warn' : value?.state
+
 /** The status of a notification according to its value on the server */
 function serverStatus(entry, value) {
   if (!value || ['normal', 'nominal', undefined].includes(value.state)) {
     return 'CLEARED'
   }
-  if (value.state !== entry.state) {
+  if (stateOf(value) !== entry.state) {
     return 'REPLACED'
   }
   const { method, status } = value
@@ -267,7 +271,13 @@ class NotificationLog {
     }
     for (const reported of alarms) {
       const entry = newestOf(device, reported.key)
-      if (!isSame(entry, reported) || entry.status === 'CLEARED') {
+      if (reported.status === 'CLEARED') {
+        // Listed for a while if it was spoken after it had cleared. It is not
+        // a new one, and may have been deleted.
+        if (isSame(entry, reported) && refresh(entry, reported)) {
+          this.onChange()
+        }
+      } else if (!isSame(entry, reported) || entry.status === 'CLEARED') {
         this.add(deviceId, reported, timestamp)
       } else if (refresh(entry, reported)) {
         this.onChange()
@@ -481,7 +491,7 @@ class NotificationLog {
   async indicate({ current, source, key, state }, method) {
     this.checkRaised({ current, source, key })
     // The device may not have reported yet that it has got worse.
-    if (this.lookup(key)?.state !== state) {
+    if (stateOf(this.lookup(key)) !== state) {
       throw new RequestError(409, 'The notification has just changed')
     }
     const reply = await this.put(`${key}.method`, method)
