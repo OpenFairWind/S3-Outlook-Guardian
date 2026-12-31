@@ -60,8 +60,8 @@ The container cannot see the repository, so it needs a package of the plugin. Wi
 ```bash
 cd /path/to/S3-Outlook-Guardian/signalk-plugin && npm pack
 docker exec signalk-server mkdir -p /home/node/.signalk/local-packages
-docker cp signalk-outlook-guardian-0.2.0.tgz signalk-server:/home/node/.signalk/local-packages/
-docker exec -w /home/node/.signalk signalk-server npm install ./local-packages/signalk-outlook-guardian-0.2.0.tgz
+docker cp signalk-outlook-guardian-0.3.0.tgz signalk-server:/home/node/.signalk/local-packages/
+docker exec -w /home/node/.signalk signalk-server npm install ./local-packages/signalk-outlook-guardian-0.3.0.tgz
 docker restart signalk-server
 ```
 
