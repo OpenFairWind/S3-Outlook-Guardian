@@ -2,7 +2,7 @@
   "openapi": "3.0.0",
   "info": {
     "title": "Outlook Guardian",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "description": "Status of the Outlook Guardian devices on board, their notifications, and spoken messages."
   },
   "servers": [{ "url": "/plugins/outlook-guardian" }],
