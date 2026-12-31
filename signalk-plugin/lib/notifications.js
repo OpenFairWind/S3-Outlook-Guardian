@@ -77,12 +77,16 @@ const isEntry = (entry) =>
     (name) => typeof entry[name] === 'string'
   )
 
+/** The state of a value on the server, in the spelling the device reports */
+const stateOf = (value) =>
+  value?.state === 'warning' ? 'warn' : value?.state
+
 /** The status of a notification according to its value on the server */
 function serverStatus(entry, value) {
   if (!value || ['normal', 'nominal', undefined].includes(value.state)) {
     return 'CLEARED'
   }
-  if (value.state !== entry.state) {
+  if (stateOf(value) !== entry.state) {
     return 'REPLACED'
   }
   const { method, status } = value
@@ -94,6 +98,13 @@ function serverStatus(entry, value) {
   }
   return 'ACTIVE'
 }
+
+/** Whether a notification asks for no sound, without having been silenced */
+const asksForNoSound = (value) =>
+  Array.isArray(value?.method) &&
+  value.method.length > 0 &&
+  !value.method.includes('sound') &&
+  !value.status?.silenced
 
 /**
  * The notifications each device has received, from the list of its alarms. Older
@@ -260,7 +271,13 @@ class NotificationLog {
     }
     for (const reported of alarms) {
       const entry = newestOf(device, reported.key)
-      if (!isSame(entry, reported) || entry.status === 'CLEARED') {
+      if (reported.status === 'CLEARED') {
+        // Listed for a while if it was spoken after it had cleared. It is not
+        // a new one, and may have been deleted.
+        if (isSame(entry, reported) && refresh(entry, reported)) {
+          this.onChange()
+        }
+      } else if (!isSame(entry, reported) || entry.status === 'CLEARED') {
         this.add(deviceId, reported, timestamp)
       } else if (refresh(entry, reported)) {
         this.onChange()
@@ -296,15 +313,34 @@ class NotificationLog {
       : 'CLEARED'
   }
 
+  /** Whether any device keeps this notification quiet for a time */
+  isMuted(key) {
+    return [...this.devices].some(([id, device]) => {
+      const entry = newestOf(device, key)
+      return (
+        entry !== undefined &&
+        (Date.parse(entry.mutedUntil) > this.now() ||
+          this.statusOf(id, entry) === 'SNOOZED')
+      )
+    })
+  }
+
   describe(deviceId, entry) {
     const status = this.statusOf(deviceId, entry)
     const { mutedUntil, ...rest } = entry
     const muted =
       ['SNOOZED', 'SILENCED'].includes(status) &&
       Date.parse(mutedUntil) > this.now()
+    // A mute removes the sound from the notification too, for all the devices.
+    const visualOnly =
+      status === 'SILENCED' &&
+      entry.source === 'signalk' &&
+      asksForNoSound(this.lookup(entry.key)) &&
+      !this.isMuted(entry.key)
     return {
       ...rest,
       ...(muted ? { mutedUntil } : {}),
+      ...(visualOnly ? { visualOnly } : {}),
       device: deviceId,
       status,
       current: RAISED.includes(status)
@@ -455,7 +491,7 @@ class NotificationLog {
   async indicate({ current, source, key, state }, method) {
     this.checkRaised({ current, source, key })
     // The device may not have reported yet that it has got worse.
-    if (this.lookup(key)?.state !== state) {
+    if (stateOf(this.lookup(key)) !== state) {
       throw new RequestError(409, 'The notification has just changed')
     }
     const reply = await this.put(`${key}.method`, method)

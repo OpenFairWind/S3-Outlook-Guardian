@@ -60,9 +60,12 @@ Both input adapters translate their protocol into the same record, keyed by a so
 | `severity` | One of *alert*, *warning*, *alarm*, *emergency*, totally ordered |
 | `message` | The sentence to speak and display |
 | `audible` | Whether the source wants the alarm to sound (Signal K `method` contains `sound`; NMEA 2000 state is not *Silenced*) |
+| `silenced`, `had_sound` | Signal K only: whether somebody has silenced it, as opposed to a source that sent it without sound |
 | `remote_acknowledged` | Acknowledged elsewhere on the network |
 | `acknowledged`, `snoozed`, `snoozed_at_ms`, `snooze_ms` | Local operator actions, and the mute time of this alarm |
 | `spoken`, `spoken_at_ms`, `raised_at_ms` | Speech history, used by the scheduler |
+| `heard` | Whether the current message has been given to the voice and not been lost to a failure: the buttons act only on such alarms |
+| `plain` | The message without its calculations: what is spoken and translated |
 | `translated`, `translation` | What to speak instead of the message, once the language model has answered |
 | `rejection`, `announced` | Why its answer was rejected, and the latest announcement, both only for the web application |
 | `method`, `method_before_snooze`, `silenced_on_server` | Signal K only: the indication method, kept so that a snooze can be undone |
@@ -82,7 +85,7 @@ stateDiagram-v2
   Snoozed --> Acknowledged : Acknowledge button
   Acknowledged --> Pending : severity or message changed
   Snoozed --> Pending : severity or message changed
-  Pending --> Pending : severity or message changed<br/>(announced afresh)
+  Pending --> Pending : severity or plain message changed<br/>(announced afresh)
   Pending --> [*] : cleared by source
   Acknowledged --> [*] : cleared by source
   Snoozed --> [*] : cleared by source
@@ -93,9 +96,11 @@ Two invariants govern the diagram:
 1. **A change is a new alarm.** If the severity or the message of an alarm changes — a warning escalates to an alarm, or a level crosses a second threshold — every operator action taken on the earlier version is discarded and the alarm is announced again. Acknowledging a condition is not consent to ignore its deterioration.
 2. **Only the source clears.** Neither button removes an alarm. The LED stays lit, steadily, for as long as the condition exists, so that an acknowledged hazard remains visible.
 
-Only alarms in the *Pending* state that are also `audible` are eligible for speech. The LED blinks while at least one alarm is *Pending* and is steady otherwise.
+Only alarms in the *Pending* state that are also `audible`, or sent without sound if the user wants to hear those, are eligible for speech. The LED blinks while at least one alarm is *Pending* and is steady otherwise.
 
 ## 3. Arbitration between sources
+
+> **NMEA 2000 is not supported on the current board.** Signal K is its only source of alarms, and there is no fallback while the server is not connected. What follows about NMEA 2000 describes code that is in the firmware for a later board and has not been tested.
 
 A Signal K server connected to the NMEA 2000 backbone already converts NMEA 2000 alerts into Signal K notifications. Listening to both sources at once would therefore announce most alarms twice. The firmware instead treats the two sources as primary and standby:
 
@@ -112,6 +117,8 @@ stateDiagram-v2
 ```
 
 When the authority changes, the alarms of the other source are discarded, because they are no longer being kept up to date; the new source re-asserts whatever is still active (Signal K re-sends the current notification values on subscription, NMEA 2000 equipment re-broadcasts active alerts). The cost of this design is a possible double announcement during the few seconds between power-up and the first Signal K connection; its benefit is that a WiFi outage, a server crash or a missing server degrades the device to bus-level operation instead of silencing it.
+
+Losing the server is announced as an alarm of the device itself, under the key `device:signalk` (`check_alarm_source()`, `link_loss_due()`). It takes over the severity of the worst alarm lost, since the LED would otherwise go off while the hazard may still be there. The WebSocket client pings the server every 5 seconds and gives up after 15 seconds without an answer (`SENSESP_SK_WS_PING_INTERVAL_S`, `SENSESP_SK_WS_PONG_TIMEOUT_S`); its own default is two minutes. The [rules](alarm_sources#when-the-server-is-not-connected) are in Alarm sources.
 
 ## 4. Correlating NMEA 2000 alert messages
 
@@ -185,15 +192,19 @@ flowchart TD
   G --> Z
 ```
 
+An alarm may be so brief that it clears while it waits for its translation or its turn. `clear_alarm()` then moves it to `cleared_alarms`, and it is spoken once, unless it was acknowledged or muted, by a button too. After 30 seconds it is dropped, because it would be taken for a new alarm. If it is raised again before it was spoken, it goes on waiting from where it was.
+
 A long alarm is spoken in pieces of at most 160 bytes, like the [messages](#messages). Between two pieces the scheduler drops the rest if the alarm has cleared, changed or been answered, or if a more severe alarm is due. The interrupted alarm is then spoken again from the start. An alarm of the same severity waits for the end of the current one.
 
 The order has two intended properties. Within a severity class it is a round-robin, so no alarm of that class is starved. Across classes it is a strict priority, so a persistent emergency *does* pre-empt lower classes indefinitely — the desired behaviour for an annunciator, where a lesser alarm must not interrupt the announcement of a greater one. All time comparisons use unsigned modular arithmetic on `millis()`, so the scheduler remains correct across the counter's wrap after 49.7 days of uptime, a realistic duration on a cruising vessel.
 
 ### Translation
 
-With a [language model](translation) set up, `process_translations()` runs before the scheduler. It hands the most severe untranslated alarm to the translation task, one at a time, and keeps the last 32 results for alarms that come back. The scheduler holds an alarm that has never been spoken back until its translation is there, but for no longer than the configured time since it was raised; the time does not start again if the message changes meanwhile. After that, and whenever the server is known to be out of reach, the original is spoken. A translation that arrives later marks the alarm as not spoken, so that it is heard at once.
+`llm_plain()` first takes [calculations](translation#calculations-are-not-read-out) out of the message, when the alarm is raised. The result, `plain`, is what is spoken without a translation, what the language model gets, and what decides whether a changed message is announced anew.
 
-`llm_accepts()` compares every answer with the notification before it is used. A rejected answer is remembered as "speak the original" and not asked for again. A failed request stops all requests, and all waiting, for a minute.
+With a [language model](translation) set up, `process_translations()` runs before the scheduler. It hands the most severe untranslated alarm to the translation task, one at a time, and keeps the last 32 results for alarms that come back. The scheduler holds an alarm that has never been spoken back until its translation is there, but for no longer than the configured time since it was raised; the time does not start again if the message changes meanwhile. After that, and from a failed request until one succeeds, the original is spoken. A translation that arrives later marks the alarm as not spoken, so that it is heard at once.
+
+`llm_accepts()` compares every answer with the notification before it is used. A rejected answer is remembered as "speak the original" and not asked for again. A failed request stops all requests for a minute. Nothing waits for a translation until one has succeeded again.
 
 ### Messages
 
@@ -236,6 +247,8 @@ The `alarms` path carries the alarm table. With 32 alarms it does not fit one We
 
 The plugin keeps a log of these lists. While a device is offline, or if its firmware has no list, whether an alarm is still raised is read from the notifications on the server. The ACK button of the web application does not involve the device either: it writes the `method` of the notification, as in [Alarm sources](alarm_sources#what-the-buttons-send), and every device follows as it would follow any other display. A mute has to end, so it belongs to one device: MUTE is a PUT on its `mute` path, which starts the same snooze as the button, and the device reports for how long.
 
+[Test notifications](signalk_plugin#test-notifications) are published by the plugin as deltas below `notifications.test.`, a branch of their own: on the path of a real alarm, clearing the test would clear the alarm too. The prefix and the *Test:* in front of the message are added by the plugin, not by the web application, so no client of the API can leave them out. Their routes are registered without an access level, for which the server demands an administrator.
+
 The status and a message with its overhead do not fit the 1 KB WebSocket buffer that SensESP uses by default, and an incoming message larger than the buffer is lost. The build therefore sets `SENSESP_SK_WS_BUFFER_SIZE` to 4096 bytes, which is also the largest message SensESP accepts, and the firmware does not compile with less.
 
 ## 8. Concurrency model
@@ -246,7 +259,7 @@ The firmware uses two execution contexts, and a third for the requests to the la
 flowchart LR
   subgraph Core1["Core 1 — Arduino loop / SensESP event loop"]
     EV["onRepeat 1 ms: NMEA 2000 ParseMessages"]
-    EV2["onRepeat 100 ms: arbitration → N2K correlation →<br/>translations → scheduler → messages → setup guide →<br/>Wi-Fi fallback → display → status"]
+    EV2["onRepeat 100 ms: arbitration → N2K correlation →<br/>translations → scheduler → messages → setup guide → self-test →<br/>Wi-Fi fallback → display → status"]
     EV3["onRepeat 50 ms: PicoTTS queue"]
     EV4["WebSocket deltas · button interrupts (debounced)"]
   end
@@ -292,7 +305,7 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 | Host unit tests | Signal K state mapping, glob matching (including back-tracking), NMEA 2000 severity, state and identity, UTF-8 → CP437 conversion, word wrapping, speech ordering and repetition across the `millis()` wrap, splitting of messages, device id | `pio test -e native -f native/test_outlook_guardian` |
 | Host unit tests | Setup guide: the order of the steps, wrong password and missing network or server, repetition, sentences in every language | `pio test -e native -f native/test_outlook_guardian_setup_guide` |
 | Host unit tests | Translation: server address, request, parsing of the answer, and the checks on it, including mistakes a model has really made | `pio test -e native -f native/test_outlook_guardian_llm` |
-| Plugin tests | Validation, addressing, delivery and progress of messages, device time-out, access levels; log, deletion, acknowledgement and muting of notifications | `npm test` in `signalk-plugin` |
+| Plugin tests | Validation, addressing, delivery and progress of messages, device time-out, access levels; log, deletion, acknowledgement and muting of notifications; test notifications | `npm test` in `signalk-plugin` |
 | On-target framework tests | The SensESP tests in `test/system`, run on the board | `pio test -e pioarduino_esp32s3_test` |
 | Build | The application links against SensESP and all libraries for the ESP32-S3 | `pio run -e pioarduino_esp32s3` |
 | On target | Start-up, spoken welcome, web interface | Manual, on an ESP32-S3-DevKitC-1 N16R8 |
@@ -302,14 +315,15 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 
 | Failure | Detection | Effect | Mitigation |
 |---------|-----------|--------|------------|
-| I2S or PicoTTS fails to start (e.g. no PSRAM) | Return value at start-up | No speech | LED shows a distinctive double red flash; display shows `NO AUDIO`; alarms still shown and buttons still work |
+| I2S or PicoTTS fails to start (e.g. no PSRAM) | Return value at start-up; two utterances in a row not played | No speech | LED shows a distinctive double red flash; display shows `NO AUDIO`; alarms still shown and buttons still work |
 | PicoTTS stops on an internal error | Error callback, from `picotts_task_ended()` in `lib/picotts` | Current sentence lost | Engine restarted on the next utterance |
 | Text longer than the 260-byte input buffer of the engine | Buffer full | None | The text is synthesized as it is taken in, by `picotts_put_text()` in `lib/picotts`. Upstream would wait forever, until the task watchdog restarts the device |
-| Engine produces no audio for an utterance | 10 s watchdog in the queue | Sentence skipped | Engine restarted, scheduler moves on; the alarm is repeated later |
-| Amplifier or speaker disconnected | Not detectable (the amplifier has no feedback path) | Silence | Redundant LED and display channels |
-| Signal K server unreachable | WebSocket state | Signal K alarms lost | Automatic fallback to NMEA 2000 ([§3](#3-arbitration-between-sources)) |
+| Engine produces no audio for an utterance | 10 s watchdog in the queue | Sentence skipped | Engine restarted, scheduler moves on; the alarm is repeated after 10 s |
+| Amplifier or speaker disconnected | Not detectable (the amplifier has no feedback path) | Silence | Redundant LED and display channels; spoken self-test, daily and with the *Acknowledge* button |
+| Signal K server unreachable | WebSocket state, ping every 5 s | Signal K alarms lost | Announced as an alarm; where NMEA 2000 is supported, automatic fallback to NMEA 2000 ([§3](#3-arbitration-between-sources)) |
 | Language model slow, unreachable or wrong | Time limit, HTTP status, checks on the answer | Alarm not translated | The original is spoken; tried again after a minute |
 | Configured Wi-Fi unavailable or wrong password | No station connection for 60 s | Web interface unreachable | Fallback access point, closed again 60 s after the station link returns and no client is attached |
+| Event loop stuck | Task watchdog, 15 s | No alarms, no buttons | Device restarted; the server sends the alarms again |
 | Display absent or unplugged | I2C probe | No display | Firmware unaffected; display re-detected within 10 s |
 | More than 200 notifications at once when the server connects | Receive queue full | The oldest are lost | Logged; announced when the server sends them again |
 | Message queue full, or message not valid | Checks on reception | Message not spoken | Reported to the sender as `rejected`, with the reason |
@@ -318,7 +332,7 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 ## 12. Limitations and future work
 
 - **No acknowledgement on NMEA 2000.** The device is listen-only; transmitting PGN 126984 *Alert Response* would let the buttons act on bus-level equipment, at the price of claiming an address and certifying behaviour on the bus.
-- **A snooze does not survive a restart.** If the device restarts while a Signal K alarm is snoozed or muted from the web application, the notification stays silenced on the server until its source changes it.
+- **A restart ends a snooze.** The device keeps the mutes that silenced a notification on the server in its flash memory. After a restart it does not know how long it was off, so it gives the notification its sound back as soon as it is connected, and the alarm is spoken again. It tries three times, in case the source itself has withdrawn the sound meanwhile.
 - **No delivery confirmation for audio.** A passive amplifier cannot report a broken speaker. A current-sense resistor or a microphone loop-back would close this gap on a future board revision.
 - **Translations can be wrong.** The checks on the answers of the [language model](translation) cover numbers, sides and safety terms, not the meaning of the whole sentence. A message whose value changes faster than the model answers is spoken in the original.
 - **No standardised alert management.** The behaviour is inspired by, but not certified against, bridge alert management practice (IEC 62923). It is an aid to the watchkeeper, not a substitute for type-approved alarm systems.

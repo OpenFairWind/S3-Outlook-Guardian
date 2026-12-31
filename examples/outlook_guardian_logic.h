@@ -29,7 +29,7 @@ inline Severity signalk_state_severity(const std::string& state) {
   if (state == "alert") {
     return Severity::kAlert;
   }
-  if (state == "warn") {
+  if (state == "warn" || state == "warning") {
     return Severity::kWarn;
   }
   if (state == "alarm") {
@@ -39,6 +39,107 @@ inline Severity signalk_state_severity(const std::string& state) {
     return Severity::kEmergency;
   }
   return Severity::kNone;
+}
+
+// The color of the LED for a severity, as 0xRRGGBB. Each has its own: once an
+// alarm is acknowledged, the LED no longer blinks and only the color is left.
+inline uint32_t severity_color(Severity severity) {
+  switch (severity) {
+    case Severity::kAlert:
+      return 0x0000ff;  // Blue
+    case Severity::kWarn:
+      return 0xffa000;  // Yellow
+    case Severity::kAlarm:
+      return 0xff0000;  // Red
+    case Severity::kEmergency:
+      return 0xff00ff;  // Magenta
+    default:
+      return 0x000000;
+  }
+}
+
+// Whether to speak a notification that asks for no sound, if the user wants to
+// hear those as well. Not one that has been silenced: `silenced` if the server
+// says so, `had_sound` if it asked for sound before, and so somebody has taken
+// that away, on this device or on another one.
+inline bool speaks_without_sound(bool enabled, bool silenced, bool had_sound) {
+  return enabled && !silenced && !had_sound;
+}
+
+// How long the connection to the server may be down before that is announced:
+// a server that restarts, or a WiFi network that drops out for a moment, is no
+// news. Much longer after a start, when the server may be starting as well.
+constexpr uint32_t kLinkLossDelayMs = 10000;
+constexpr uint32_t kLinkLossStartDelayMs = 120000;
+
+// Whether to announce that the server is not connected. `connected_before`
+// tells whether it has been since the start, and `expected` whether the device
+// has ever been set up to use one. If alarms were raised on it, they are lost
+// from sight, and that is announced at once.
+inline bool link_loss_due(bool connected_before, bool expected,
+                          bool alarms_lost, uint32_t disconnected_ms) {
+  if (!connected_before) {
+    return expected && disconnected_ms >= kLinkLossStartDelayMs;
+  }
+  return alarms_lost || disconnected_ms >= kLinkLossDelayMs;
+}
+
+// Whether a press of a button is an answer to this alarm. Not if the device
+// has yet to speak it: whoever pressed the button does not know of it. One that
+// is not to be spoken, or cannot be, is only seen on the LED and the display.
+inline bool button_answers(bool heard, bool audible, bool audio_works) {
+  return heard || !audible || !audio_works;
+}
+
+// How long after an alarm has cleared it can still be spoken, and is listed.
+// Later than that it would be taken for a new one.
+constexpr uint32_t kClearedAlarmMs = 30000;
+
+// Whether to still speak an alarm that has just cleared: one that was so brief
+// that it cleared while it waited for its translation or its turn. Not if
+// somebody has answered it, or if it was not to sound.
+inline bool speaks_after_clearing(bool spoken, bool pending, bool audible) {
+  return !spoken && pending && audible;
+}
+
+inline bool cleared_alarm_expired(uint32_t cleared_at_ms, uint32_t now_ms) {
+  return now_ms - cleared_at_ms > kClearedAlarmMs;
+}
+
+// What to do about a mute that has taken the sound from a notification on the
+// server, and so has to give it back.
+enum class SavedMuteAction { kWait, kRestore, kForget };
+
+// How long after connecting a notification that has not come is taken as
+// cleared, how long the server has to answer, and how often to try: the source
+// may have withdrawn the sound itself meanwhile, and has the last word.
+constexpr uint32_t kSavedMuteAbsentMs = 60000;
+constexpr uint32_t kSavedMuteRetryMs = 5000;
+constexpr int kSavedMuteAttempts = 3;
+
+// `raised` tells whether the notification is there, `snoozed` whether its mute
+// time still runs, which it does not after a restart, and `settled` whether it
+// has its sound back or was acknowledged. Not to be called while the server is
+// not connected.
+inline SavedMuteAction saved_mute_action(bool raised, bool snoozed,
+                                         bool settled, int attempts,
+                                         uint32_t since_attempt_ms,
+                                         uint32_t connected_ms) {
+  if (!raised) {
+    return connected_ms >= kSavedMuteAbsentMs ? SavedMuteAction::kForget
+                                              : SavedMuteAction::kWait;
+  }
+  if (snoozed) {
+    return SavedMuteAction::kWait;
+  }
+  if (settled) {
+    return SavedMuteAction::kForget;
+  }
+  if (attempts > 0 && since_attempt_ms < kSavedMuteRetryMs) {
+    return SavedMuteAction::kWait;
+  }
+  return attempts < kSavedMuteAttempts ? SavedMuteAction::kRestore
+                                       : SavedMuteAction::kForget;
 }
 
 // The path of a notification in words, to announce one that has no message:
@@ -339,6 +440,33 @@ inline bool speech_due(bool spoken, uint32_t spoken_at_ms,
                        uint32_t repeat_interval_ms, uint32_t now_ms) {
   return !spoken ||
          (repeat_interval_ms > 0 && now_ms - spoken_at_ms > repeat_interval_ms);
+}
+
+// How soon to try again to speak an alarm that was lost to a failure of the
+// audio output, even if the alarms are spoken only once.
+constexpr uint32_t kFailedSpeechRetryMs = 10000;
+
+// The repeat interval of an alarm that has been spoken. `heard` is false if
+// the speech has failed.
+inline uint32_t speech_interval(bool heard, uint32_t repeat_interval_ms) {
+  if (heard) {
+    return repeat_interval_ms;
+  }
+  return repeat_interval_ms == 0
+             ? kFailedSpeechRetryMs
+             : std::min(repeat_interval_ms, kFailedSpeechRetryMs);
+}
+
+// How often to speak the self-test while the audio output fails, to notice
+// that it works again.
+constexpr uint32_t kFailedSelfTestIntervalMs = 60000;
+
+// Whether to speak the self-test: at the set interval, 0 for never, or sooner
+// while the audio output fails.
+inline bool self_test_due(bool failing, uint32_t interval_ms,
+                          uint32_t since_ms) {
+  return failing ? since_ms >= kFailedSelfTestIntervalMs
+                 : interval_ms > 0 && since_ms >= interval_ms;
 }
 
 // Whether to go on with the next piece of an alarm that is spoken in several,

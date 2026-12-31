@@ -25,6 +25,7 @@ const STATUSES = {
 
 // What the language model had to do with what was spoken
 const TRANSLATED = 'Translated and reworded by the language model'
+const PHRASE = 'In fixed words for this kind of alarm'
 const ORIGINALS = {
   off: 'As received: the translation is off',
   rejected: 'As received: the translation was rejected',
@@ -57,7 +58,7 @@ async function request(path, options) {
   if (response.status === 401 || response.status === 403) {
     throw new Error(
       options
-        ? 'Log in to the Signal K server with read/write permission to do this.'
+        ? `Log in to the Signal K server with ${path.startsWith(TESTS) ? 'admin' : 'read/write'} permission to do this.`
         : 'Log in to the Signal K server to see the devices.'
     )
   }
@@ -145,7 +146,10 @@ function time(date) {
   return node
 }
 
-function statusText(status, mutedUntil) {
+function statusText(status, mutedUntil, visualOnly) {
+  if (visualOnly) {
+    return 'Visual only'
+  }
   if (!mutedUntil) {
     return known(STATUSES, status, status)
   }
@@ -182,7 +186,11 @@ function spokenText(spoken, status) {
   const quote = element('p', '', text)
   quote.lang = language
   const translated = translation === 'translated'
-  const how = translated ? TRANSLATED : known(ORIGINALS, translation, 'As received')
+  const how = translated
+    ? TRANSLATED
+    : translation === 'phrase'
+      ? PHRASE
+      : known(ORIGINALS, translation, 'As received')
   const voice = languageName(language)
   return [
     element(
@@ -191,7 +199,7 @@ function spokenText(spoken, status) {
       element(
         'small',
         'label',
-        translated ? `Spoken in ${voice}` : `Spoken with the voice for ${voice}`
+        translated || translation === 'phrase' ? `Spoken in ${voice}` : `Spoken with the voice for ${voice}`
       ),
       quote,
       element('small', '', reason ? `${how} (${reason})` : how)
@@ -200,7 +208,8 @@ function spokenText(spoken, status) {
 }
 
 function currentNotification({
-  id, source, key, state, status, message, spoken, raisedAt, mutedUntil
+  id, source, key, state, status, message, spoken, raisedAt, mutedUntil,
+  visualOnly
 }) {
   const severity = Object.hasOwn(ALARM_STATES, state) ? state : 'alert'
   const node = element(
@@ -209,8 +218,13 @@ function currentNotification({
     element(
       'div',
       'head',
-      element('strong', '', ALARM_STATES[severity]),
-      element('span', '', statusText(status, mutedUntil))
+      element(
+        'span',
+        '',
+        ...(isTest(key) ? [testTag()] : []),
+        element('strong', '', ALARM_STATES[severity])
+      ),
+      element('span', '', statusText(status, mutedUntil, visualOnly))
     ),
     element('small', 'label', 'Received'),
     element('p', 'message', message || key),
@@ -259,6 +273,7 @@ function logEntry({ id, key, state, status, message, spoken, raisedAt }) {
     element(
       'div',
       '',
+      ...(isTest(key) ? [testTag()] : []),
       element('strong', severity, ALARM_STATES[severity]),
       ` ${message || key}`,
       element('small', '', time(raisedAt), ` · ${known(STATUSES, status, status)} · ${key}`),
@@ -416,6 +431,7 @@ let devices = []
 let notifications = []
 // Only decides which buttons to show: the server checks every request.
 let canWrite = false
+let isAdmin = false
 
 function updateForm() {
   setOptions(form.elements.device, [
@@ -437,6 +453,8 @@ function updateForm() {
     ])
   }
 }
+
+const testPanel = createTestPanel()
 
 const cards = new Map()
 function showDevices() {
@@ -487,6 +505,7 @@ function showMessages(messages) {
 }
 
 async function refresh() {
+  testPanel.refresh(isAdmin)
   try {
     const [deviceList, messages, notificationList] = await Promise.all([
       request('/devices'),
@@ -542,6 +561,8 @@ async function checkLogin() {
     const { authenticationRequired, userLevel } = await response.json()
     canWrite =
       authenticationRequired === false || ['readwrite', 'admin'].includes(userLevel)
+    // Without security the server lets everybody administer it.
+    isAdmin = authenticationRequired === false || userLevel === 'admin'
   } catch {
     // Keep what is known: refresh() reports a server that does not answer.
   }

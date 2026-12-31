@@ -6,7 +6,7 @@ const { dirname } = require('node:path')
 // The server often runs from an SD card: do not write on every change.
 const SAVE_DELAY_MS = 10000
 
-/** Keeps the notification log in a file, so that it survives a restart. */
+/** Keeps the notification log, or the tests, in a file to survive a restart. */
 class LogFile {
   constructor(path, log, onError, delayMs = SAVE_DELAY_MS) {
     this.path = path

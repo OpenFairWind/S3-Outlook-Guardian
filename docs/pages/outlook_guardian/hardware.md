@@ -95,6 +95,8 @@ Wire each button between its GPIO and GND. No resistor is needed; the board's in
 
 ## 1.4 Wire the CAN transceiver
 
+> NMEA 2000 is not supported on the current board, whose only source of alarms is Signal K. Skip this step.
+
 Skip this step if you will only use Signal K over WiFi.
 
 | Transceiver pin | Connect to |

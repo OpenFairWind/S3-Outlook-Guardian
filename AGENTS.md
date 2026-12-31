@@ -77,7 +77,8 @@ Rules that are easy to break:
 - **4096 bytes** is the limit of a WebSocket message in either direction
   (`SENSESP_SK_WS_BUFFER_SIZE`). A larger one is lost.
 - **The plugin has no dependencies and no build step.** Keep it so. Routes that
-  read use `access('readonly')`, those that act use `access('readwrite')`. The web
+  read use `access('readonly')`, those that act use `access('readwrite')`. Those of
+  the test notifications have no level, which leaves them to administrators. The web
   application shows data from the network: set it as text, never as HTML.
 - New decision logic goes into the pure headers with a host test, and user-visible
   changes into `docs/pages/outlook_guardian/` and the README.

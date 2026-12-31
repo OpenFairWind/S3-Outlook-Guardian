@@ -6,15 +6,20 @@ const { RequestError } = require('./lib/errors')
 const { Messenger } = require('./lib/messages')
 const { NotificationLog } = require('./lib/notifications')
 const { LogFile } = require('./lib/storage')
+const { TestNotifications } = require('./lib/testing')
 const openApi = require('./lib/openapi.json')
 
 const DEFAULT_OFFLINE_AFTER_S = 45
+
+const PLUGIN_ID = 'outlook-guardian'
 
 module.exports = (app) => {
   let registry = null
   let messenger = null
   let notifications = null
+  let tests = null
   let logFile = null
+  let testsFile = null
   let unsubscribes = []
   let statusTimer = null
 
@@ -74,7 +79,7 @@ module.exports = (app) => {
   }
 
   return {
-    id: 'outlook-guardian',
+    id: PLUGIN_ID,
     name: 'Outlook Guardian',
     description:
       'Status of the Outlook Guardian talking alarm annunciators on board, and an API to make them speak',
@@ -105,6 +110,13 @@ module.exports = (app) => {
         deliver: (path, value) => messenger.deliver(path, value),
         onChange: () => logFile?.changed()
       })
+      tests = new TestNotifications({
+        lookup: (path) => app.getSelfPath(path)?.value,
+        publish: (path, value) =>
+          app.handleMessage(PLUGIN_ID, { updates: [{ values: [{ path, value }] }] }),
+        // Entered by hand, and seldom: save it at once
+        onChange: () => testsFile?.save()
+      })
       if (app.getDataDirPath) {
         logFile = new LogFile(
           join(app.getDataDirPath(), 'notifications.json'),
@@ -112,6 +124,12 @@ module.exports = (app) => {
           (error) => app.error(error)
         )
         logFile.load()
+        testsFile = new LogFile(
+          join(app.getDataDirPath(), 'test-notifications.json'),
+          tests,
+          (error) => app.error(error)
+        )
+        testsFile.load()
       }
       app.subscriptionmanager.subscribe(
         {
@@ -130,11 +148,14 @@ module.exports = (app) => {
       clearInterval(statusTimer)
       unsubscribes.forEach((unsubscribe) => unsubscribe())
       unsubscribes = []
+      tests?.clearAll()
       logFile?.close()
       logFile = null
+      testsFile = null
       registry = null
       messenger = null
       notifications = null
+      tests = null
     },
 
     registerWithRouter(router) {
@@ -203,6 +224,36 @@ module.exports = (app) => {
         handler(async (req, res) =>
           res.json(await notifications.mute(req.params.id))
         )
+      )
+
+      // For administrators only: the server demands it of every route that is
+      // registered without an access level. Do not add one.
+      router.get(
+        '/test-notifications',
+        handler((req, res) => res.json(tests.list()))
+      )
+      router.post(
+        '/test-notifications',
+        handler((req, res) => res.status(201).json(tests.create(req.body)))
+      )
+      router.put(
+        '/test-notifications/:id',
+        handler((req, res) => res.json(tests.update(req.params.id, req.body)))
+      )
+      router.delete(
+        '/test-notifications/:id',
+        handler((req, res) => {
+          tests.remove(req.params.id)
+          res.status(204).end()
+        })
+      )
+      router.post(
+        '/test-notifications/:id/raise',
+        handler((req, res) => res.json(tests.raise(req.params.id)))
+      )
+      router.post(
+        '/test-notifications/:id/clear',
+        handler((req, res) => res.json(tests.clear(req.params.id)))
       )
     },
 

@@ -2,7 +2,7 @@
   "openapi": "3.0.0",
   "info": {
     "title": "Outlook Guardian",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Status of the Outlook Guardian devices on board, their notifications, and spoken messages."
   },
   "servers": [{ "url": "/plugins/outlook-guardian" }],
@@ -158,6 +158,92 @@
           "503": { "$ref": "#/components/responses/Error" }
         }
       }
+    },
+    "/test-notifications": {
+      "get": {
+        "summary": "List the test notifications",
+        "description": "Requires an administrator, like all the requests about test notifications.",
+        "responses": {
+          "200": {
+            "description": "The definitions, by path",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/TestNotification" } } } }
+          }
+        }
+      },
+      "post": {
+        "summary": "Define a test notification",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TestNotificationRequest" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "The definition. It is not raised yet.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TestNotification" } } }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/test-notifications/{id}": {
+      "put": {
+        "summary": "Replace a definition",
+        "description": "If the test is raised, it is cleared first.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TestNotificationRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The new definition",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TestNotification" } } }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "delete": {
+        "summary": "Delete a definition",
+        "description": "If the test is raised, it is cleared first.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/test-notifications/{id}/raise": {
+      "post": {
+        "summary": "Raise a test notification",
+        "description": "Every client that follows the notifications of the server reacts to it. The message starts with Test: and the path with notifications.test.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": {
+            "description": "The definition, now raised",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TestNotification" } } }
+          },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/test-notifications/{id}/clear": {
+      "post": {
+        "summary": "Clear a test notification",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": {
+            "description": "The definition, no longer raised",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TestNotification" } } }
+          },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
     }
   },
   "components": {
@@ -217,7 +303,7 @@
           "id": { "type": "string" },
           "device": { "type": "string", "description": "Id of the device that received it" },
           "current": { "type": "boolean", "description": "Whether it is still raised" },
-          "source": { "type": "string", "enum": ["signalk", "n2k"] },
+          "source": { "type": "string", "enum": ["signalk", "n2k", "device"] },
           "key": { "type": "string", "description": "The Signal K path, or the identity of the NMEA 2000 alert" },
           "state": { "type": "string", "enum": ["alert", "warn", "alarm", "emergency"] },
           "status": {
@@ -232,8 +318,36 @@
             "type": "string",
             "format": "date-time",
             "description": "When the sound comes back, if it was muted with this API"
+          },
+          "visualOnly": {
+            "type": "boolean",
+            "description": "True if the notification is SILENCED because it asks for no sound, not because a device muted it"
           }
         }
+      },
+      "TestNotificationRequest": {
+        "type": "object",
+        "required": ["path", "state", "message"],
+        "properties": {
+          "path": { "type": "string", "maxLength": 100, "description": "Below `notifications.test.`, unique among the tests", "example": "bilge" },
+          "state": { "type": "string", "enum": ["alert", "warn", "alarm", "emergency"] },
+          "message": { "type": "string", "maxLength": 300, "example": "Bilge water level high" },
+          "sound": { "type": "boolean", "default": true, "description": "False to ask for no sound" }
+        }
+      },
+      "TestNotification": {
+        "allOf": [
+          { "$ref": "#/components/schemas/TestNotificationRequest" },
+          {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "key": { "type": "string", "description": "The whole Signal K path", "example": "notifications.test.bilge" },
+              "announced": { "type": "string", "description": "The message as raised", "example": "Test: Bilge water level high" },
+              "raised": { "type": "boolean" }
+            }
+          }
+        ]
       },
       "Device": {
         "type": "object",
@@ -280,7 +394,7 @@
             "type": "object",
             "description": "The latest notification, if there was one",
             "properties": {
-              "source": { "type": "string", "enum": ["signalk", "n2k"] },
+              "source": { "type": "string", "enum": ["signalk", "n2k", "device"] },
               "key": { "type": "string" },
               "state": { "type": "string" },
               "status": { "type": "string", "enum": ["ACTIVE", "ACK", "SNOOZED", "SILENCED", "CLEARED"] },
@@ -299,8 +413,8 @@
           "language": { "type": "string", "description": "The language of the voice", "example": "it-IT" },
           "translation": {
             "type": "string",
-            "enum": ["translated", "off", "rejected", "failed", "late", "too long"],
-            "description": "translated: `text` comes from the language model. Otherwise it is the message as received, and this is why."
+            "enum": ["translated", "phrase", "off", "rejected", "failed", "late", "too long"],
+            "description": "translated: `text` comes from the language model. phrase: it is a fixed sentence of the device. Otherwise it is the message as received, and this is why."
           },
           "reason": { "type": "string", "description": "Why the translation was rejected", "example": "the numbers differ" }
         }

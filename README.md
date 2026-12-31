@@ -5,15 +5,16 @@ The Outlook Guardian is a talking alarm annunciator for boats: an ESP32-S3 devic
 ![Outlook Guardian prototype: an ESP32-S3 board, the I2S amplifier and a speaker in a waterproof enclosure](docs/assets/images/outlook_guardian_prototype.jpg)
 
 * Speaks the message of every [Signal K](https://signalk.org) notification that is raised
-* Falls back to the NMEA 2000 alert messages (PGN 126983 and 126985) when the Signal K server is not connected
-* Shows the severity of the alarm on the on-board RGB LED, which flashes red if the audio output fails to start
+* Falls back to the NMEA 2000 alert messages (PGN 126983 and 126985) when the Signal K server is not connected (not supported on the current board, which uses Signal K only)
+* Announces that the connection to the Signal K server is lost
+* Shows the severity of the alarm on the on-board RGB LED, which flashes red if the audio output does not work; a daily spoken self-test reveals a broken speaker
 * Shows the IP address, the WiFi mode, the stream status and the latest notification on an optional SSD1306 OLED display
 * Two push buttons acknowledge and snooze the alarms, and tell the Signal K server so
 * The Signal K notification paths and the NMEA 2000 alert types to announce, and the welcome message, are chosen in the web interface
 * A spoken guide leads through the setup step by step, from joining the WiFi network to approving the device on the Signal K server
 * Six languages (US and UK English, Italian, German, Spanish, French) with a choice of voice, speed and volume in the web interface
 * Optionally translates the alarms into the language of the voice, and rewords them for clarity, with [any local or remote language model](docs/pages/outlook_guardian/translation.md) that has an OpenAI-compatible API, such as Ollama
-* A [companion Signal K plugin](signalk-plugin/README.md) shows the status and the notifications of all the devices on board, as received and as spoken after the translation, in a web application, where they can be acknowledged and muted, and offers an API with which other programs make them speak
+* A [companion Signal K plugin](signalk-plugin/README.md) shows the status and the notifications of all the devices on board, as received and as spoken after the translation, in a web application, where they can be acknowledged and muted, and offers an API with which other programs make them speak. An administrator can define test notifications there and raise them at the press of a button
 * Any number of devices can share a Signal K server
 * Speech is synthesized on the device with PicoTTS and played through a MAX98357A I2S amplifier; no internet connection is needed
 
@@ -68,7 +69,7 @@ Approve its access request on the Signal K server with read/write permission, th
 | Blue | Alert or caution |
 | Yellow | Warning |
 | Red | Alarm |
-| Red, blinking fast | Emergency |
+| Magenta, blinking fast | Emergency |
 
 The LED blinks until the alarms have been acknowledged or snoozed.
 

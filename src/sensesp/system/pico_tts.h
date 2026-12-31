@@ -89,6 +89,7 @@ class PicoTTS {
     poll_event_->remove(event_loop());
     stop_engine();
     queue_.clear();
+    in_progress_ = false;
     started_ = false;
     instance() = nullptr;
   }
@@ -113,7 +114,27 @@ class PicoTTS {
   /**
    * @brief True while there is speech playing or waiting to be played.
    */
-  bool is_speaking() const { return speaking_ || !queue_.empty(); }
+  bool is_speaking() const {
+    return speaking_ || in_progress_ || !queue_.empty();
+  }
+
+  /**
+   * @brief How many utterances have been lost to an error since the start.
+   *
+   * Counted before `is_speaking()` returns false: compare it with the value
+   * before `say()` to learn whether the text was played.
+   */
+  uint32_t failures() const { return failures_; }
+
+  /**
+   * @brief True after several failures in a row, until an utterance is played.
+   *
+   * This covers the engine and the I2S output. An amplifier or a speaker that
+   * is broken or disconnected cannot be detected.
+   */
+  bool is_failing() const {
+    return consecutive_failures_ >= kFailuresBeforeFault;
+  }
 
   void set_volume(float volume) { volume_ = constrain(volume, 0.0f, 1.0f); }
 
@@ -121,6 +142,8 @@ class PicoTTS {
   static constexpr uint32_t kPollIntervalMs = 50;
   // Give up waiting for an utterance that produces no audio for this long.
   static constexpr uint32_t kSilenceTimeoutMs = 10000;
+  // A single failure may be due to the text.
+  static constexpr uint32_t kFailuresBeforeFault = 2;
 
   struct Utterance {
     String language;
@@ -148,7 +171,9 @@ class PicoTTS {
     for (unsigned i = 0; i < count; i++) {
       samples[i] = static_cast<int16_t>((samples[i] * gain) >> 8);
     }
-    self->amplifier_->write(samples, count);
+    if (count > 0 && self->amplifier_->write(samples, count) == 0) {
+      self->write_failed_ = true;
+    }
   }
 
   // Called from the PicoTTS task when the engine has nothing left to do.
@@ -192,17 +217,36 @@ class PicoTTS {
     speaking_ = false;
   }
 
+  // The utterance is over: keep count of those that were not played.
+  void finish_utterance(bool played) {
+    in_progress_ = false;
+    if (played) {
+      consecutive_failures_ = 0;
+    } else {
+      failures_++;
+      consecutive_failures_++;
+    }
+  }
+
   // Runs in the main event loop: starts the next utterance once the previous
   // one has finished, restarting the engine if the language changes.
   void process_queue() {
     if (engine_failed_) {
       ESP_LOGE(__FILENAME__, "PicoTTS stopped on an error, restarting");
       stop_engine();
+      finish_utterance(false);
     }
     if (speaking_ && millis() - last_activity_ms_ > kSilenceTimeoutMs) {
       // Restart the engine, in case it still holds some of the text.
       ESP_LOGW(__FILENAME__, "No audio from PicoTTS, skipping utterance");
       stop_engine();
+      finish_utterance(false);
+    }
+    if (in_progress_ && !speaking_) {
+      if (write_failed_) {
+        ESP_LOGE(__FILENAME__, "The I2S output did not take the audio");
+      }
+      finish_utterance(!write_failed_);
     }
     if (speaking_ || queue_.empty()) {
       return;
@@ -212,14 +256,17 @@ class PicoTTS {
     if (!engine_running_ || utterance.language != engine_language_) {
       stop_engine();
       if (!start_engine(utterance.language)) {
+        finish_utterance(false);
         return;
       }
     }
     // The synthesis task is idle here, so the volume does not change under it.
     utterance_volume_ = utterance.volume;
     got_samples_ = false;
+    write_failed_ = false;
     last_activity_ms_ = millis();
     speaking_ = true;
+    in_progress_ = true;
     // The terminating null tells the engine to start speaking.
     picotts_add(utterance.text.c_str(), utterance.text.length() + 1);
   }
@@ -236,7 +283,12 @@ class PicoTTS {
   volatile bool speaking_ = false;
   volatile bool got_samples_ = false;
   volatile bool engine_failed_ = false;
+  volatile bool write_failed_ = false;
   volatile uint32_t last_activity_ms_ = 0;
+  // From the event loop's view: until it has seen the end of the utterance
+  bool in_progress_ = false;
+  uint32_t failures_ = 0;
+  uint32_t consecutive_failures_ = 0;
   bool engine_running_ = false;
   bool started_ = false;
 };

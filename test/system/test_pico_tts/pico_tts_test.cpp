@@ -108,7 +108,8 @@ void test_error_is_reported() {
 // started, so nothing is heard.
 class TestTTS : public PicoTTS {
  public:
-  TestTTS() : PicoTTS(std::make_shared<MAX98357A>(5, 4, 6), "en-US") {}
+  TestTTS() : TestTTS(std::make_shared<MAX98357A>(5, 4, 6)) {}
+  TestTTS(std::shared_ptr<MAX98357A> amplifier) : PicoTTS(amplifier, "en-US") {}
 
   // Whether the text was spoken, rather than skipped.
   bool speaks(const char* text) {
@@ -139,6 +140,24 @@ void test_recovers_from_a_text_without_sound() {
   TEST_ASSERT_TRUE(tts.speaks("One."));
 }
 
+void test_failures_are_counted() {
+  auto amplifier = std::make_shared<MAX98357A>(5, 4, 6);
+  TestTTS tts(amplifier);
+  TEST_ASSERT_TRUE(tts.begin());
+  // Not started: the output takes no samples.
+  tts.speaks("One.");
+  TEST_ASSERT_EQUAL_UINT32(1, tts.failures());
+  TEST_ASSERT_FALSE(tts.is_failing());
+  picotts_inject_failure = true;
+  tts.speaks("Two.");
+  TEST_ASSERT_EQUAL_UINT32(2, tts.failures());
+  TEST_ASSERT_TRUE(tts.is_failing());
+  TEST_ASSERT_TRUE(amplifier->begin());
+  tts.speaks("Three.");
+  TEST_ASSERT_EQUAL_UINT32(2, tts.failures());
+  TEST_ASSERT_FALSE(tts.is_failing());
+}
+
 void setup() {
   delay(2000);
   // PicoTTS runs on the event loop of the application.
@@ -156,6 +175,7 @@ void setup() {
   RUN_TEST(test_error_is_reported);
   RUN_TEST(test_recovers_from_an_error);
   RUN_TEST(test_recovers_from_a_text_without_sound);
+  RUN_TEST(test_failures_are_counted);
   UNITY_END();
 }
 

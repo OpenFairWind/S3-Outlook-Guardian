@@ -11,6 +11,8 @@ This page specifies, precisely and exhaustively, how the two input protocols are
 
 ## Arbitration
 
+> **NMEA 2000 is not supported on the current board.** Signal K is its only source of alarms, and there is no fallback while the server is not connected. What follows about NMEA 2000 describes code that is in the firmware for a later board and has not been tested.
+
 The device has two sources of alarms and treats one of them as authoritative at any time:
 
 - While the WebSocket connection to the **Signal K** server is up, only Signal K notifications are used and the NMEA 2000 bus is ignored.
@@ -28,6 +30,16 @@ flowchart LR
 
 When the authority changes, the alarms of the other source are dropped, as they are no longer kept up to date. During the few seconds after power-up before the Signal K connection is established, an NMEA 2000 alert may be announced and then announced again from Signal K.
 
+### When the server is not connected
+
+The LED must not go off as if all were well when the connection is lost, so the device raises an alarm of its own: "Connection to the Signal K server lost. Its alarms are not received." It is announced
+
+- at once, and as severe as the worst of them, if alarms were raised that nobody had acknowledged; "There were active alarms." is added,
+- otherwise as a warning after 10 seconds, so that a short interruption is no news,
+- as a warning 2 minutes after a start, if the server has not been reached at all and the device has been set up before.
+
+It is repeated, acknowledged and snoozed like any other alarm, and clears when the server is connected again. The server then sends the notifications that are still raised. A server that disappears without closing the connection, for example because it has lost its power, is noticed within about 20 seconds.
+
 ## Signal K notifications
 
 The device subscribes to `notifications.*` of the vessel, or to the paths set in the **Alarm sources** card of the web interface (see [Step 4: Configure and test](usage)). A notification value looks like this:
@@ -44,15 +56,15 @@ The device subscribes to `notifications.*` of the vessel, or to the paths set in
 
 | `state` | Treated as | LED |
 |---------|-----------|-----|
-| `emergency` | Emergency | Red, fast blink |
+| `emergency` | Emergency | Magenta, fast blink |
 | `alarm` | Alarm | Red |
-| `warn` | Warning | Yellow |
+| `warn` or `warning` | Warning | Yellow |
 | `alert` | Alert | Blue |
 | `normal`, `nominal`, or a null value | Cleared | Off |
 
 ### Message
 
-The `message` text is spoken as it is. A notification without a message is shown on the LED but not spoken.
+The `message` text is spoken after the [state](translation#the-state-comes-first), in plain words and, with a [language model](translation), in the language of the voice. A notification without a message is announced by its state and its path.
 
 ### Method
 
@@ -61,14 +73,20 @@ The `message` text is spoken as it is. A notification without a message is shown
 | `method` | Meaning for the device |
 |----------|-----------------------|
 | Contains `sound`, or is missing | Spoken |
-| Does not contain `sound` | Silenced somewhere else: not spoken, LED on |
+| Does not contain `sound` | Sent without sound, or silenced somewhere else: not spoken, LED on |
 | Empty list | Acknowledged somewhere else: not spoken, LED steady |
 
 The `status.silenced` and `status.acknowledged` fields reported by servers with the Notifications API are honoured in the same way.
 
+### Notifications without sound
+
+Some sources send a notification only to be shown, with `["visual"]` as its `method`. Turn on *Speak the notifications sent without sound, too* under **Speech and alarms** to hear them as well. It applies at once. They can be acknowledged and muted like any other alarm.
+
+The device still keeps quiet about a notification that is acknowledged, that the server reports as silenced, or that had `sound` before and has lost it: somebody has silenced that one. It cannot know this about a notification that was silenced before the device connected, unless the server reports it.
+
 ### What the buttons send
 
-A button press sends a PUT request over the websocket for each affected notification, on the path `<notification path>.method`:
+A button acts on the alarms the device has [already spoken](usage#buttons). It sends a PUT request over the websocket for each affected notification, on the path `<notification path>.method`:
 
 | Button | Value sent |
 |--------|-----------|
@@ -129,7 +147,7 @@ At most 32 alerts are tracked at once. When the table is full, a text still wait
 
 | Alert type | Treated as | LED |
 |------------|-----------|-----|
-| Emergency alarm | Emergency | Red, fast blink |
+| Emergency alarm | Emergency | Magenta, fast blink |
 | Alarm | Alarm | Red |
 | Warning | Warning | Yellow |
 | Caution | Alert | Blue |

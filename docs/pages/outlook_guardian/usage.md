@@ -22,8 +22,10 @@ With the device on the network, this step adapts it to the vessel and its crew, 
 | Speech speed | 100 | In percent, from 50 to 200. |
 | Volume | 50 | In percent. |
 | Repeat an unacknowledged alarm every | 30 | In seconds. 0 speaks each alarm once. |
+| Speak the notifications sent without sound, too | Off | See [notifications without sound](alarm_sources#notifications-without-sound). |
 | Mute an alarm for | 300 | In seconds, from 1 to 86400 (a day). See [Mute times](#mute-times). |
 | Other mute times by Signal K path | *(empty)* | Exceptions, as `path = seconds`, separated by commas. |
+| Speak a short self-test every | 24 | In hours, up to 168, counted from the start. 0 for never. See [Self-test](#self-test). |
 | Speak a welcome message at startup | On | Untick to start silently. |
 | Welcome message | *(empty)* | The sentence spoken at startup. Leave it empty for the standard announcement, "Signal K Outlook Guardian active", in the chosen language. |
 | Speak a step-by-step guide until the device is set up | On | The [spoken setup guide](first_start#the-spoken-guide). Untick to set the device up without it. Takes effect at the next start. |
@@ -40,6 +42,8 @@ notifications.mob = 30, notifications.navigation.anchor = 60, notifications.elec
 
 A change applies from the next time an alarm is muted. The snooze time in minutes set in an earlier version of the firmware is kept.
 
+If the device restarts while an alarm is muted, the mute ends and the alarm is spoken again.
+
 ### When changes apply
 
 Changes apply to the next spoken message; no restart is needed. The welcome message is heard at the next start.
@@ -47,6 +51,8 @@ Changes apply to the next spoken message; no restart is needed. The welcome mess
 The language selects the voice. It does not translate: a Signal K notification written in English is read with Italian pronunciation if the language is `it-IT`. Sentences the device composes itself, which are the startup announcement, the setup guide and the NMEA 2000 alerts, are in the chosen language. To have the notifications translated too, set up a [language model](translation).
 
 ## 4.2 Choose what is announced
+
+> NMEA 2000 is not supported on the current board. Its settings have no effect there.
 
 By default the device announces every Signal K notification and every NMEA 2000 alert. To narrow that down, open the **Alarm sources** card on the **Configuration** page, save, and restart the device.
 
@@ -118,14 +124,18 @@ The LED shows the most severe alarm currently raised.
 | Blue | Alert (Signal K) or caution (NMEA 2000) |
 | Yellow | Warning |
 | Red | Alarm |
-| Red, blinking fast | Emergency |
-| Red, two short flashes every second | The audio output failed to start: the device cannot speak |
+| Magenta, blinking fast | Emergency |
+| Red, two short flashes every second | The audio output does not work: the device cannot speak. The colour of the alarm, if there is one, follows the flashes. |
 
 The LED **blinks** while at least one alarm is waiting for a reaction, and is **steady** once all alarms have been acknowledged or snoozed. It goes off when the alarm conditions have cleared.
 
-The LED does not show the WiFi or Signal K connection status. Use the web interface's status page for that.
+A lost connection to the Signal K server is [an alarm of its own](alarm_sources#when-the-server-is-not-connected). For the state of the WiFi and Signal K connections, use the web interface's status page for that.
 
-The two red flashes replace the alarm colours for as long as the device runs, and the display shows `NO AUDIO` on its second line. Everything else keeps working: the alarms are received, shown on the display and answered with the buttons, but none is spoken. The fault is detected when the board cannot start its I2S output or the speech engine, which happens for example on a board without PSRAM. A disconnected amplifier or speaker cannot be detected, as the amplifier sends nothing back to the board. Check the serial console for the reason and restart the device.
+The two red flashes last as long as the fault does, and the display shows `NO AUDIO` on its second line. Everything else keeps working: the alarms are received, shown on the display and answered with the buttons, but none is spoken. The fault is detected when the board cannot start its I2S output or the speech engine, which happens for example on a board without PSRAM, and while it runs, when two sentences in a row could not be played. An alarm that was not played is tried again after 10 seconds. A disconnected amplifier or speaker cannot be detected, as the amplifier sends nothing back to the board. Check the serial console for the reason and restart the device.
+
+### Self-test
+
+The device cannot tell whether the speaker works, but the crew can. It says "Outlook Guardian, self-test" once a day, at the time of day at which it was switched on, unless an alarm is waiting. **If you do not hear it, check the speaker.** Press *Acknowledge* while there is nothing to acknowledge to hear it at any time. The interval is set under **Speech and alarms**.
 
 ## Display
 
@@ -146,7 +156,7 @@ The display dims while no alarm is raised. Accented letters that the display fon
 
 ## Buttons
 
-Both buttons act on all the alarms that are waiting at that moment. Their effect on an alarm follows the life-cycle below; the complete state machine is in [System architecture](architecture#22-life-cycle).
+Both buttons act on the alarms that the device has already spoken. One that is still waiting for its turn when you press the button is not affected: it is spoken next, so that no alarm is silenced before anybody has heard it. Alarms that are not to be spoken, or cannot be because the audio output does not work, are answered as well. Their effect on an alarm follows the life-cycle below; the complete state machine is in [System architecture](architecture#22-life-cycle).
 
 ```mermaid
 flowchart LR
@@ -197,13 +207,15 @@ Open the **Status** page before connecting a computer to the USB port: reading t
 | `Power-on`, `Brownout`, `Power glitch` | The supply was interrupted or too weak: check the cable, the connectors and the power supply |
 | `USB` | A computer reset the board over USB |
 | `Software restart` | The device restarted itself, for example after a change of the settings or a long loss of the network |
-| `Panic/abort`, `Task watchdog`, `Interrupt watchdog`, `CPU lockup` | A fault of the firmware: report it |
+| `Panic/abort`, `Task watchdog`, `Interrupt watchdog`, `CPU lockup` | A fault of the firmware: report it. A device that hangs is restarted after 15 seconds. |
 
 ## How alarms are spoken
 
 - The most severe alarm is spoken first.
-- A Signal K notification without a message is announced by its severity and its path, e.g. "Alarm. propulsion port oil pressure."
+- The [state](translation#the-state-comes-first) of a Signal K notification is spoken before its message, e.g. "Warning: bilge pump running."
+- A Signal K notification without a message is announced by its state and its path, e.g. "Alarm: propulsion port oil pressure."
 - An alarm is repeated at the configured interval until it clears or is acknowledged or snoozed.
+- An alarm that clears before its turn to be spoken comes is still spoken once, up to 30 seconds later.
 - A long alarm is spoken in pieces. A more severe alarm interrupts it between two pieces, and so do the buttons.
 - Several alarms take turns, one at a time. Among alarms of the same severity, a new alarm goes before a repeated one, and repeated ones go in the order they were last heard.
 - Up to 32 alarms are held at once. If more are raised, a new alarm replaces the least severe one, but only if it is more severe.

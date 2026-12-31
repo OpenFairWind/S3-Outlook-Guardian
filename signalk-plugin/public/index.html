@@ -40,7 +40,34 @@
         </form>
         <ul id="messages" aria-label="Latest messages" aria-live="polite"></ul>
       </section>
+
+      <section id="testing" class="card" aria-labelledby="testing-title" hidden>
+        <div class="stripes" aria-hidden="true"></div>
+        <h2 id="testing-title">Test notifications <span class="tag">FOR TESTING ONLY</span></h2>
+        <p>
+          <strong>These are not real alarms.</strong> A test shows whether the
+          Outlook Guardian devices announce a notification. Every other display
+          or program on board that follows the notifications reacts too, so tell
+          the crew first. The message always starts with “Test:”. Clear the test
+          when you are done.
+        </p>
+        <ul id="tests" aria-label="Defined tests"></ul>
+        <h3 id="test-form-title"></h3>
+        <form id="test" aria-labelledby="test-form-title">
+          <label>Path, after notifications.test.
+            <input name="path" required maxlength="100" placeholder="bilge" autocapitalize="none" spellcheck="false" />
+          </label>
+          <label>Severity <select name="state"></select></label>
+          <label class="check"><input name="sound" type="checkbox" checked /> Ask for sound</label>
+          <label class="wide">Message, after “Test:”
+            <textarea name="message" rows="2" maxlength="300" required placeholder="Bilge water level high"></textarea>
+          </label>
+          <button type="submit">Create</button>
+          <button type="button" id="test-cancel" class="secondary" hidden>Cancel</button>
+        </form>
+      </section>
     </main>
+    <script src="testing.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

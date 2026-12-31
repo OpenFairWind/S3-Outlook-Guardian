@@ -52,6 +52,16 @@ test('the log has one entry per notification, the latest first', () => {
   assert.deepEqual(shown().slice(0, 2), ['Depth 1 m: ACTIVE', 'Depth 2.9 m: REPLACED'])
 })
 
+test('a state may be spelled "warning" on the server', async () => {
+  const it = setup()
+  it.server[DEPTH.key] = { state: 'warning', message: DEPTH.message, method: ['sound'] }
+  it.report(DEPTH)
+  await it.log.acknowledge(it.log.list()[0].id)
+  assert.equal(it.puts.length, 1)
+  it.online = false
+  assert.deepEqual(it.shown(), ['Depth 3.2 m: ACTIVE'])
+})
+
 test('a notification raised again is a new entry', () => {
   const { report, shown } = setup()
   report(BILGE)
@@ -186,6 +196,28 @@ test('a reconnection does not add to the log', () => {
   assert.deepEqual(it.shown(), ['Bilge water high: ACTIVE'])
 })
 
+test('brief alarms spoken after they have cleared are logged as spoken', () => {
+  const it = setup()
+  const report = lister(it)
+  const spoken = { text: 'Pompa', language: 'it-IT', translation: 'phrase' }
+  const cleared = { ...BILGE, status: 'CLEARED', spoken }
+  report([{ ...BILGE, spoken: null }, { ...DEPTH, spoken: null }])
+  report([], { latest: { ...DEPTH, status: 'CLEARED', spoken: null } })
+  report([cleared])
+  report([cleared])
+  assert.deepEqual(it.shown(), ['Depth 3.2 m: CLEARED', 'Bilge water high: CLEARED'])
+  assert.deepEqual(it.log.list()[1].spoken, spoken)
+  // Raised again: a new one
+  report([{ ...BILGE, spoken: null }])
+  assert.equal(it.shown().length, 3)
+  assert.equal(it.log.list()[0].spoken, null)
+  // Deleted: it does not come back
+  report([cleared])
+  it.log.clear('og1')
+  report([cleared])
+  assert.deepEqual(it.shown(), [])
+})
+
 test('an alarm too short for the list is logged once', () => {
   const it = setup()
   const report = lister(it)
@@ -316,6 +348,26 @@ test('MUTE asks the device, which sets the time', async () => {
   assert.equal(it.delivered.length, 1)
   it.report(BILGE) // The time is over
   assert.equal(it.log.list()[0].mutedUntil, undefined)
+})
+
+test('one sent without sound is told from one that was muted', () => {
+  const { report, log, server } = setup()
+  const visualOnly = () => log.list('og1')[0].visualOnly
+  server[BILGE.key] = { state: 'alarm', method: ['visual'], status: { silenced: false } }
+  report({ ...BILGE, status: 'SILENCED' })
+  assert.equal(visualOnly(), true)
+  server[BILGE.key].status.silenced = true
+  assert.equal(visualOnly(), undefined)
+  server[BILGE.key].status.silenced = false
+  // Muted on another device
+  log.muteReported('og2', { path: null, seconds: 0 })
+  log.setAlarms('og2', [{ ...BILGE, status: 'SNOOZED' }])
+  log.muteReported('og2', { path: BILGE.key, seconds: 60 })
+  assert.equal(visualOnly(), undefined)
+  // Muted on this one
+  log.setAlarms('og2', [])
+  log.muteReported('og1', { path: BILGE.key, seconds: 60 })
+  assert.equal(visualOnly(), undefined)
 })
 
 test('a replayed report counts from when it was made', () => {
