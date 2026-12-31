@@ -7,7 +7,7 @@ nav_order: 50
 
 # Alarm sources
 
-This page specifies, precisely and exhaustively, how the two input protocols are interpreted. Where the [architecture page](architecture) explains *why* the device behaves as it does, this page states *what* it does with every field it reads and every request it sends, and is the reference for integrators connecting the device to existing equipment.
+This page specifies, precisely and exhaustively, how the two input protocols are interpreted. Where the [architecture page](architecture.md) explains *why* the device behaves as it does, this page states *what* it does with every field it reads and every request it sends, and is the reference for integrators connecting the device to existing equipment.
 
 ## Arbitration
 
@@ -42,7 +42,7 @@ It is repeated, acknowledged and snoozed like any other alarm, and clears when t
 
 ## Signal K notifications
 
-The device subscribes to `notifications.*` of the vessel, or to the paths set in the **Alarm sources** card of the web interface (see [Step 4: Configure and test](usage)). A notification value looks like this:
+The device subscribes to `notifications.*` of the vessel, or to the paths set in the **Alarm sources** card of the web interface (see [Step 4: Configure and test](usage.md)). A notification value looks like this:
 
 ```json
 {
@@ -64,7 +64,7 @@ The device subscribes to `notifications.*` of the vessel, or to the paths set in
 
 ### Message
 
-The `message` text is spoken after the [state](translation#the-state-comes-first), in plain words and, with a [language model](translation), in the language of the voice. A notification without a message is announced by its state and its path.
+The `message` text is spoken after the [state](translation.md#the-state-comes-first), in plain words and, with a [language model](translation.md), in the language of the voice. A notification without a message is announced by its state and its path.
 
 ### Method
 
@@ -86,12 +86,12 @@ The device still keeps quiet about a notification that is acknowledged, that the
 
 ### What the buttons send
 
-A button acts on the alarms the device has [already spoken](usage#buttons). It sends a PUT request over the websocket for each affected notification, on the path `<notification path>.method`:
+A button acts on the alarms the device has [already spoken](usage.md#buttons). It sends a PUT request over the websocket for each affected notification, on the path `<notification path>.method`:
 
 | Button | Value sent |
 |--------|-----------|
 | Acknowledge | `[]` |
-| Snooze | `["visual"]`; when the [mute time](usage#mute-times) of the notification is over, or earlier if the notification changes its state or message, the value it had before |
+| Snooze | `["visual"]`; when the [mute time](usage.md#mute-times) of the notification is over, or earlier if the notification changes its state or message, the value it had before |
 
 For example, acknowledging `notifications.propulsion.port.temperature` sends:
 
@@ -110,7 +110,7 @@ The Signal K server handles these requests itself; no plugin is needed. The devi
 
 ### Status and messages
 
-Besides the notifications, the device uses four Signal K paths of its own, `outlookGuardian.<id>.status`, `outlookGuardian.<id>.alarms`, `outlookGuardian.<id>.message` and `outlookGuardian.<id>.mute`. They serve the companion plugin and are described in [Signal K plugin](signalk_plugin#how-it-works). Messages received there are not alarms and do not enter the alarm table.
+Besides the notifications, the device uses four Signal K paths of its own, `outlookGuardian.<id>.status`, `outlookGuardian.<id>.alarms`, `outlookGuardian.<id>.message` and `outlookGuardian.<id>.mute`. They serve the companion plugin and are described in [Signal K plugin](signalk_plugin.md#how-it-works). Messages received there are not alarms and do not enter the alarm table.
 
 ## NMEA 2000 alerts
 

@@ -92,7 +92,7 @@ The device finds the Signal K server on the network by itself and asks it for ac
 1. Open the Signal K server's admin interface in a browser.
 2. Go to *Security → Access Requests*. A request from `outlook-guardian` is waiting.
 3. Open the request and set:
-   - *Permissions*: **Read/Write**. Read-only is enough to speak the alarms, but the acknowledge and snooze buttons would not reach the server and the [companion plugin](signalk_plugin) would not see the device.
+   - *Permissions*: **Read/Write**. Read-only is enough to speak the alarms, but the acknowledge and snooze buttons would not reach the server and the [companion plugin](signalk_plugin.md) would not see the device.
    - *Authentication timeout*: **NEVER**.
 4. Click *Approve*.
 
@@ -102,10 +102,10 @@ If no request appears, the device did not find the server. Open the device's **S
 
 ## Adding another device
 
-Every new device is called `outlook-guardian`. Before you set up a second one, rename the first on its **System** page, under *Device Name*, and restart it. See [Set up several devices](signalk_plugin#set-up-several-devices).
+Every new device is called `outlook-guardian`. Before you set up a second one, rename the first on its **System** page, under *Device Name*, and restart it. See [Set up several devices](signalk_plugin.md#set-up-several-devices).
 
 ## Without WiFi or without a Signal K server
 
-You can skip this whole step. The device then works from the NMEA 2000 bus alone and keeps its setup network open. Switch the spoken guide off with *Speak a step-by-step guide until the device is set up* in [Speech and alarms](usage#41-choose-the-language-and-voice), or it starts again each time the device does.
+You can skip this whole step. The device then works from the NMEA 2000 bus alone and keeps its setup network open. Switch the spoken guide off with *Speak a step-by-step guide until the device is set up* in [Speech and alarms](usage.md#41-choose-the-language-and-voice), or it starts again each time the device does.
 
-Next: [Step 4: Configure and test](usage).
+Next: [Step 4: Configure and test](usage.md).

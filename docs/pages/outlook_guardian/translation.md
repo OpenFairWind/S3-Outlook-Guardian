@@ -57,7 +57,7 @@ A Signal K notification is spoken with its state in front, in the language of th
 | `alarm` | Alarm | Allarme | Alarm | Alarma | Alarme |
 | `emergency` | Emergency | Emergenza | Notfall | Emergencia | Urgence |
 
-So `Bilge pump running` in the state `warn` is "Attenzione: pompa di sentina in funzione." The tables on this page leave the state out. If the message starts with such a word itself, as in `Warning: …`, the state replaces it. An NMEA 2000 alert has [words of its own](alarm_sources#composing-the-sentence).
+So `Bilge pump running` in the state `warn` is "Attenzione: pompa di sentina in funzione." The tables on this page leave the state out. If the message starts with such a word itself, as in `Warning: …`, the state replaces it. An NMEA 2000 alert has [words of its own](alarm_sources.md#composing-the-sentence).
 
 ### No abbreviations
 
@@ -116,7 +116,7 @@ After a change the device sends the sentence "Low oil pressure" as a test. The r
 | Rejected, the numbers differ: … | The latest answer was not good enough, and neither was the one before it, so the original is spoken |
 | Failed: … | The server cannot be reached or reports an error, such as a model it does not have. Tried again after a minute. |
 
-The [web application of the Signal K plugin](signalk_plugin#received-and-spoken) shows for every notification what was received and what was spoken.
+The [web application of the Signal K plugin](signalk_plugin.md#received-and-spoken) shows for every notification what was received and what was spoken.
 
 ## What can go wrong
 
@@ -132,9 +132,9 @@ Language models make mistakes. While this was developed, `translategemma:4b` tur
 - the depth is another number, such as the distance,
 - "high" or "low" is missing,
 - a limit has lost its "above" or "below", or a reading is taken for the limit,
-- a safety term is missing: man overboard, abandon ship, fire, collision, anchor or shoal, or the word *test* of a [test notification](signalk_plugin#test-notifications),
+- a safety term is missing: man overboard, abandon ship, fire, collision, anchor or shoal, or the word *test* of a [test notification](signalk_plugin.md#test-notifications),
 - there are letters the voice cannot read, or far too many words.
 
 **These checks do not catch every mistake.** Some that passed them: "oil pressure", without a value, became "low oil pressure", and a collision risk lost the name of the other vessel. The display always shows the original message, so check it there. Try the alarms that matter on your boat before you rely on their translation, and leave the translation off if the crew understands the original.
 
-The [messages of the Signal K plugin](signalk_plugin), the welcome message and the setup guide are not translated.
+The [messages of the Signal K plugin](signalk_plugin.md), the welcome message and the setup guide are not translated.

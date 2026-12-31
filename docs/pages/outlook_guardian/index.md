@@ -55,9 +55,9 @@ flowchart LR
   BTN -. "PUT …method" .-> SK
 ```
 
-Alarms from either source are normalised into a single **alarm table**. Everything downstream — the speech scheduler, the LED, the display, the buttons — operates on that table and is therefore independent of where an alarm came from. The [architecture page](architecture) describes the internal model in detail.
+Alarms from either source are normalised into a single **alarm table**. Everything downstream — the speech scheduler, the LED, the display, the buttons — operates on that table and is therefore independent of where an alarm came from. The [architecture page](architecture.md) describes the internal model in detail.
 
-Several devices can share one Signal K server. An optional [companion plugin](signalk_plugin) for the server shows the status of all of them in a web application, and lets other programs send them messages to speak.
+Several devices can share one Signal K server. An optional [companion plugin](signalk_plugin.md) for the server shows the status of all of them in a web application, and lets other programs send them messages to speak.
 
 ## Reading guide
 
@@ -65,18 +65,18 @@ The documentation is organised in two parts. The **step-by-step guide** takes a 
 
 | Step | Page | Purpose |
 |------|------|---------|
-| 1 | [Assemble the hardware](hardware) | Bill of materials, wiring and on-board power supply |
-| 2 | [Install the software and flash the firmware](building) | Tool-chain, source checkout, build and flashing |
-| 3 | [Connect to WiFi and Signal K](first_start) | Network provisioning and Signal K access control |
-| 4 | [Configure and test](usage) | Voice and alarm settings, an end-to-end test, daily operation |
+| 1 | [Assemble the hardware](hardware.md) | Bill of materials, wiring and on-board power supply |
+| 2 | [Install the software and flash the firmware](building.md) | Tool-chain, source checkout, build and flashing |
+| 3 | [Connect to WiFi and Signal K](first_start.md) | Network provisioning and Signal K access control |
+| 4 | [Configure and test](usage.md) | Voice and alarm settings, an end-to-end test, daily operation |
 
 | Reference | Contents |
 |-----------|----------|
-| [System architecture](architecture) | Software architecture, alarm life-cycle, scheduling, concurrency, resource budget and failure modes |
-| [Translation](translation) | Translating and rewording the alarms with a local or remote language model |
-| [Alarm sources](alarm_sources) | The precise semantics of Signal K notifications and NMEA 2000 alerts |
-| [Signal K plugin](signalk_plugin) | The companion plugin: web application, API for spoken messages, several devices on one server |
-| [Development notes](development) | Source layout, build-time options, tests and how to extend the firmware |
+| [System architecture](architecture.md) | Software architecture, alarm life-cycle, scheduling, concurrency, resource budget and failure modes |
+| [Translation](translation.md) | Translating and rewording the alarms with a local or remote language model |
+| [Alarm sources](alarm_sources.md) | The precise semantics of Signal K notifications and NMEA 2000 alerts |
+| [Signal K plugin](signalk_plugin.md) | The companion plugin: web application, API for spoken messages, several devices on one server |
+| [Development notes](development.md) | Source layout, build-time options, tests and how to extend the firmware |
 
 ## Status and limitations
 
