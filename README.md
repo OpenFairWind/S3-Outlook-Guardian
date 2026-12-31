@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/images/outlook_guardian_logo_dark.svg">
+  <img src="docs/assets/images/outlook_guardian_logo.svg" alt="Signal K Outlook Guardian logo: a vessel seen from the bow, with sound waves, on a shield" width="400">
+</picture>
+
 # Signal K Outlook Guardian
 
 The Outlook Guardian is a talking alarm annunciator for boats: an ESP32-S3 device that listens for vessel alarms and reads them out loud.
