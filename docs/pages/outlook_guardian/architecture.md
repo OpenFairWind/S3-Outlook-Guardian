@@ -64,6 +64,7 @@ Both input adapters translate their protocol into the same record, keyed by a so
 | `remote_acknowledged` | Acknowledged elsewhere on the network |
 | `acknowledged`, `snoozed`, `snoozed_at_ms`, `snooze_ms` | Local operator actions, and the mute time of this alarm |
 | `spoken`, `spoken_at_ms`, `raised_at_ms` | Speech history, used by the scheduler |
+| `heard` | Whether the current message has been given to the voice and not been lost to a failure: the buttons act only on such alarms |
 | `plain` | The message without its calculations: what is spoken and translated |
 | `translated`, `translation` | What to speak instead of the message, once the language model has answered |
 | `rejection`, `announced` | Why its answer was rejected, and the latest announcement, both only for the web application |
@@ -99,6 +100,8 @@ Only alarms in the *Pending* state that are also `audible`, or sent without soun
 
 ## 3. Arbitration between sources
 
+> **NMEA 2000 is not supported on the current board.** Signal K is its only source of alarms, and there is no fallback while the server is not connected. What follows about NMEA 2000 describes code that is in the firmware for a later board and has not been tested.
+
 A Signal K server connected to the NMEA 2000 backbone already converts NMEA 2000 alerts into Signal K notifications. Listening to both sources at once would therefore announce most alarms twice. The firmware instead treats the two sources as primary and standby:
 
 ```mermaid
@@ -114,6 +117,8 @@ stateDiagram-v2
 ```
 
 When the authority changes, the alarms of the other source are discarded, because they are no longer being kept up to date; the new source re-asserts whatever is still active (Signal K re-sends the current notification values on subscription, NMEA 2000 equipment re-broadcasts active alerts). The cost of this design is a possible double announcement during the few seconds between power-up and the first Signal K connection; its benefit is that a WiFi outage, a server crash or a missing server degrades the device to bus-level operation instead of silencing it.
+
+Losing the server is announced as an alarm of the device itself, under the key `device:signalk` (`check_alarm_source()`, `link_loss_due()`). It takes over the severity of the worst alarm lost, since the LED would otherwise go off while the hazard may still be there. The WebSocket client pings the server every 5 seconds and gives up after 15 seconds without an answer (`SENSESP_SK_WS_PING_INTERVAL_S`, `SENSESP_SK_WS_PONG_TIMEOUT_S`); its own default is two minutes. The [rules](alarm_sources#when-the-server-is-not-connected) are in Alarm sources.
 
 ## 4. Correlating NMEA 2000 alert messages
 
@@ -252,7 +257,7 @@ The firmware uses two execution contexts, and a third for the requests to the la
 flowchart LR
   subgraph Core1["Core 1 — Arduino loop / SensESP event loop"]
     EV["onRepeat 1 ms: NMEA 2000 ParseMessages"]
-    EV2["onRepeat 100 ms: arbitration → N2K correlation →<br/>translations → scheduler → messages → setup guide →<br/>Wi-Fi fallback → display → status"]
+    EV2["onRepeat 100 ms: arbitration → N2K correlation →<br/>translations → scheduler → messages → setup guide → self-test →<br/>Wi-Fi fallback → display → status"]
     EV3["onRepeat 50 ms: PicoTTS queue"]
     EV4["WebSocket deltas · button interrupts (debounced)"]
   end
@@ -308,14 +313,15 @@ The single application partition is a conscious trade-off: two images of 8.4 MB 
 
 | Failure | Detection | Effect | Mitigation |
 |---------|-----------|--------|------------|
-| I2S or PicoTTS fails to start (e.g. no PSRAM) | Return value at start-up | No speech | LED shows a distinctive double red flash; display shows `NO AUDIO`; alarms still shown and buttons still work |
+| I2S or PicoTTS fails to start (e.g. no PSRAM) | Return value at start-up; two utterances in a row not played | No speech | LED shows a distinctive double red flash; display shows `NO AUDIO`; alarms still shown and buttons still work |
 | PicoTTS stops on an internal error | Error callback, from `picotts_task_ended()` in `lib/picotts` | Current sentence lost | Engine restarted on the next utterance |
 | Text longer than the 260-byte input buffer of the engine | Buffer full | None | The text is synthesized as it is taken in, by `picotts_put_text()` in `lib/picotts`. Upstream would wait forever, until the task watchdog restarts the device |
-| Engine produces no audio for an utterance | 10 s watchdog in the queue | Sentence skipped | Engine restarted, scheduler moves on; the alarm is repeated later |
-| Amplifier or speaker disconnected | Not detectable (the amplifier has no feedback path) | Silence | Redundant LED and display channels |
-| Signal K server unreachable | WebSocket state | Signal K alarms lost | Automatic fallback to NMEA 2000 ([§3](#3-arbitration-between-sources)) |
+| Engine produces no audio for an utterance | 10 s watchdog in the queue | Sentence skipped | Engine restarted, scheduler moves on; the alarm is repeated after 10 s |
+| Amplifier or speaker disconnected | Not detectable (the amplifier has no feedback path) | Silence | Redundant LED and display channels; spoken self-test, daily and with the *Acknowledge* button |
+| Signal K server unreachable | WebSocket state, ping every 5 s | Signal K alarms lost | Announced as an alarm; where NMEA 2000 is supported, automatic fallback to NMEA 2000 ([§3](#3-arbitration-between-sources)) |
 | Language model slow, unreachable or wrong | Time limit, HTTP status, checks on the answer | Alarm not translated | The original is spoken; tried again after a minute |
 | Configured Wi-Fi unavailable or wrong password | No station connection for 60 s | Web interface unreachable | Fallback access point, closed again 60 s after the station link returns and no client is attached |
+| Event loop stuck | Task watchdog, 15 s | No alarms, no buttons | Device restarted; the server sends the alarms again |
 | Display absent or unplugged | I2C probe | No display | Firmware unaffected; display re-detected within 10 s |
 | More than 200 notifications at once when the server connects | Receive queue full | The oldest are lost | Logged; announced when the server sends them again |
 | Message queue full, or message not valid | Checks on reception | Message not spoken | Reported to the sender as `rejected`, with the reason |

@@ -241,6 +241,8 @@ The messages are kept in memory and forgotten when the server restarts.
 
 `spoken` is what the device has last said about the notification: `null` if nothing yet, and missing if its firmware does not tell. `text` is what the voice was given, without abbreviations. `translation` is `translated`, `phrase` for a [fixed sentence](translation#fixed-sentences), or, if `text` is the original, the reason: `off`, `rejected`, `failed`, `late` or `too long`. With `rejected`, `reason` tells what was wrong with the translation.
 
+`source` is `signalk`, `n2k`, or `device` for an alarm of the device itself, such as a lost connection to the server.
+
 `current` tells whether the notification is still raised. The `status` is `ACTIVE`, `SNOOZED`, `SILENCED`, `ACK`, `CLEARED` or `REPLACED`. After a request to acknowledge or mute, it follows within about a second, when the device has reported it. A request that no longer fits the notification, because it has cleared or changed meanwhile, is answered with status 409. Muting also fails with 409 if the firmware of the device is too old, with 502 if the device does not confirm, and with 503 if it is offline. `mutedUntil` tells when the sound of a notification muted through the API comes back. `visualOnly` is `true` if a notification is `SILENCED` because it asks for no sound, and missing otherwise.
 
 ### Without the plugin

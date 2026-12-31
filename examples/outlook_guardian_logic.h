@@ -66,6 +66,31 @@ inline bool speaks_without_sound(bool enabled, bool silenced, bool had_sound) {
   return enabled && !silenced && !had_sound;
 }
 
+// How long the connection to the server may be down before that is announced:
+// a server that restarts, or a WiFi network that drops out for a moment, is no
+// news. Much longer after a start, when the server may be starting as well.
+constexpr uint32_t kLinkLossDelayMs = 10000;
+constexpr uint32_t kLinkLossStartDelayMs = 120000;
+
+// Whether to announce that the server is not connected. `connected_before`
+// tells whether it has been since the start, and `expected` whether the device
+// has ever been set up to use one. If alarms were raised on it, they are lost
+// from sight, and that is announced at once.
+inline bool link_loss_due(bool connected_before, bool expected,
+                          bool alarms_lost, uint32_t disconnected_ms) {
+  if (!connected_before) {
+    return expected && disconnected_ms >= kLinkLossStartDelayMs;
+  }
+  return alarms_lost || disconnected_ms >= kLinkLossDelayMs;
+}
+
+// Whether a press of a button is an answer to this alarm. Not if the device
+// has yet to speak it: whoever pressed the button does not know of it. One that
+// is not to be spoken, or cannot be, is only seen on the LED and the display.
+inline bool button_answers(bool heard, bool audible, bool audio_works) {
+  return heard || !audible || !audio_works;
+}
+
 // How long after an alarm has cleared it can still be spoken, and is listed.
 // Later than that it would be taken for a new one.
 constexpr uint32_t kClearedAlarmMs = 30000;
@@ -415,6 +440,33 @@ inline bool speech_due(bool spoken, uint32_t spoken_at_ms,
                        uint32_t repeat_interval_ms, uint32_t now_ms) {
   return !spoken ||
          (repeat_interval_ms > 0 && now_ms - spoken_at_ms > repeat_interval_ms);
+}
+
+// How soon to try again to speak an alarm that was lost to a failure of the
+// audio output, even if the alarms are spoken only once.
+constexpr uint32_t kFailedSpeechRetryMs = 10000;
+
+// The repeat interval of an alarm that has been spoken. `heard` is false if
+// the speech has failed.
+inline uint32_t speech_interval(bool heard, uint32_t repeat_interval_ms) {
+  if (heard) {
+    return repeat_interval_ms;
+  }
+  return repeat_interval_ms == 0
+             ? kFailedSpeechRetryMs
+             : std::min(repeat_interval_ms, kFailedSpeechRetryMs);
+}
+
+// How often to speak the self-test while the audio output fails, to notice
+// that it works again.
+constexpr uint32_t kFailedSelfTestIntervalMs = 60000;
+
+// Whether to speak the self-test: at the set interval, 0 for never, or sooner
+// while the audio output fails.
+inline bool self_test_due(bool failing, uint32_t interval_ms,
+                          uint32_t since_ms) {
+  return failing ? since_ms >= kFailedSelfTestIntervalMs
+                 : interval_ms > 0 && since_ms >= interval_ms;
 }
 
 // Whether to go on with the next piece of an alarm that is spoken in several,

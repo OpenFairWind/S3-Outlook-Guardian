@@ -5,8 +5,9 @@ The Outlook Guardian is a talking alarm annunciator for boats: an ESP32-S3 devic
 ![Outlook Guardian prototype: an ESP32-S3 board, the I2S amplifier and a speaker in a waterproof enclosure](docs/assets/images/outlook_guardian_prototype.jpg)
 
 * Speaks the message of every [Signal K](https://signalk.org) notification that is raised
-* Falls back to the NMEA 2000 alert messages (PGN 126983 and 126985) when the Signal K server is not connected
-* Shows the severity of the alarm on the on-board RGB LED, which flashes red if the audio output fails to start
+* Falls back to the NMEA 2000 alert messages (PGN 126983 and 126985) when the Signal K server is not connected (not supported on the current board, which uses Signal K only)
+* Announces that the connection to the Signal K server is lost
+* Shows the severity of the alarm on the on-board RGB LED, which flashes red if the audio output does not work; a daily spoken self-test reveals a broken speaker
 * Shows the IP address, the WiFi mode, the stream status and the latest notification on an optional SSD1306 OLED display
 * Two push buttons acknowledge and snooze the alarms, and tell the Signal K server so
 * The Signal K notification paths and the NMEA 2000 alert types to announce, and the welcome message, are chosen in the web interface

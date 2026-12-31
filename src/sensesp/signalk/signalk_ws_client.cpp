@@ -1456,6 +1456,8 @@ void SKWSClient::connect_ws(const String& host, const uint16_t port) {
   config.uri = url.c_str();
   config.task_stack = kWsTransportTaskStackSize;
   config.buffer_size = SENSESP_SK_WS_BUFFER_SIZE;
+  config.ping_interval_sec = SENSESP_SK_WS_PING_INTERVAL_S;
+  config.pingpong_timeout_sec = SENSESP_SK_WS_PONG_TIMEOUT_S;
   if (auth_header.length() > 0) {
     config.headers = auth_header.c_str();
   }

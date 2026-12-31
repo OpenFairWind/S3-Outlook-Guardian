@@ -51,6 +51,17 @@
 #define SENSESP_SK_WS_BUFFER_SIZE 1024
 #endif
 
+// How often to ping the Signal K server, and how long to wait for its answer
+// before the connection is taken as lost, in seconds. 0 keeps the defaults of
+// esp_websocket_client, 10 and 120: a server that loses its power goes
+// unnoticed for two minutes. Override via build_flags where that matters.
+#ifndef SENSESP_SK_WS_PING_INTERVAL_S
+#define SENSESP_SK_WS_PING_INTERVAL_S 0
+#endif
+#ifndef SENSESP_SK_WS_PONG_TIMEOUT_S
+#define SENSESP_SK_WS_PONG_TIMEOUT_S 0
+#endif
+
 namespace sensesp {
 
 static const char* NULL_AUTH_TOKEN = "";

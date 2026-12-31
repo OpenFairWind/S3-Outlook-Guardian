@@ -217,7 +217,7 @@
           "id": { "type": "string" },
           "device": { "type": "string", "description": "Id of the device that received it" },
           "current": { "type": "boolean", "description": "Whether it is still raised" },
-          "source": { "type": "string", "enum": ["signalk", "n2k"] },
+          "source": { "type": "string", "enum": ["signalk", "n2k", "device"] },
           "key": { "type": "string", "description": "The Signal K path, or the identity of the NMEA 2000 alert" },
           "state": { "type": "string", "enum": ["alert", "warn", "alarm", "emergency"] },
           "status": {
@@ -284,7 +284,7 @@
             "type": "object",
             "description": "The latest notification, if there was one",
             "properties": {
-              "source": { "type": "string", "enum": ["signalk", "n2k"] },
+              "source": { "type": "string", "enum": ["signalk", "n2k", "device"] },
               "key": { "type": "string" },
               "state": { "type": "string" },
               "status": { "type": "string", "enum": ["ACTIVE", "ACK", "SNOOZED", "SILENCED", "CLEARED"] },

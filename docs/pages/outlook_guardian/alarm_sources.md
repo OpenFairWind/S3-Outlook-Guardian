@@ -11,6 +11,8 @@ This page specifies, precisely and exhaustively, how the two input protocols are
 
 ## Arbitration
 
+> **NMEA 2000 is not supported on the current board.** Signal K is its only source of alarms, and there is no fallback while the server is not connected. What follows about NMEA 2000 describes code that is in the firmware for a later board and has not been tested.
+
 The device has two sources of alarms and treats one of them as authoritative at any time:
 
 - While the WebSocket connection to the **Signal K** server is up, only Signal K notifications are used and the NMEA 2000 bus is ignored.
@@ -27,6 +29,16 @@ flowchart LR
 ```
 
 When the authority changes, the alarms of the other source are dropped, as they are no longer kept up to date. During the few seconds after power-up before the Signal K connection is established, an NMEA 2000 alert may be announced and then announced again from Signal K.
+
+### When the server is not connected
+
+The LED must not go off as if all were well when the connection is lost, so the device raises an alarm of its own: "Connection to the Signal K server lost. Its alarms are not received." It is announced
+
+- at once, and as severe as the worst of them, if alarms were raised that nobody had acknowledged; "There were active alarms." is added,
+- otherwise as a warning after 10 seconds, so that a short interruption is no news,
+- as a warning 2 minutes after a start, if the server has not been reached at all and the device has been set up before.
+
+It is repeated, acknowledged and snoozed like any other alarm, and clears when the server is connected again. The server then sends the notifications that are still raised. A server that disappears without closing the connection, for example because it has lost its power, is noticed within about 20 seconds.
 
 ## Signal K notifications
 
@@ -74,7 +86,7 @@ The device still keeps quiet about a notification that is acknowledged, that the
 
 ### What the buttons send
 
-A button press sends a PUT request over the websocket for each affected notification, on the path `<notification path>.method`:
+A button acts on the alarms the device has [already spoken](usage#buttons). It sends a PUT request over the websocket for each affected notification, on the path `<notification path>.method`:
 
 | Button | Value sent |
 |--------|-----------|
